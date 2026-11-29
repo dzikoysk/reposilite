@@ -171,7 +171,7 @@ internal class MavenEndpoints(
     )
     private val deployFile = ReposiliteRoute<Unit>("/{repository}/<gav>", POST, PUT) {
         authorizedArtifact { repository, gav ->
-            response = DeployRequest(repository, gav, getSessionIdentifier(), ctx.bodyInputStream(), ctx.header(X_GENERATE_CHECKSUMS) == "true")
+            DeployRequest(repository, gav, getSessionIdentifier(), ctx.bodyInputStream(), ctx.header(X_GENERATE_CHECKSUMS) == "true")
                 .let { request -> mavenFacade.deployFile(request) }
                 .onError { error -> logger.debug("Cannot deploy artifact due to: ${error.message}") }
         }
@@ -189,15 +189,15 @@ internal class MavenEndpoints(
     )
     private val deleteFile = ReposiliteRoute<Unit>("/{repository}/<gav>", DELETE) {
         authorizedArtifact { repository, gav ->
-            response = mavenFacade.deleteFile(DeleteRequest(identifier, repository, gav, getSessionIdentifier()))
+            mavenFacade.deleteFile(DeleteRequest(identifier, repository, gav, getSessionIdentifier()))
         }
     }
 
-    private fun ContextDsl<Unit>.authorizedArtifact(action: AccessTokenDto.(Repository, Location) -> Unit) {
+    private fun ContextDsl<Unit>.authorizedArtifact(action: AccessTokenDto.(Repository, Location) -> Result<Unit, ErrorResponse>) {
         authenticated {
             requireGav { gav ->
                 authorized(requireParameter("repository"), gav) {
-                    requireRepository { repository -> action(repository, gav) }
+                    requireRepository { repository -> response = action(repository, gav) }
                 }
             }
         }

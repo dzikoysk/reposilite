@@ -29,6 +29,8 @@ import kong.unirest.core.Unirest.get
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 
 @ExtendWith(RecommendedLocalSpecificationJunitExtension::class)
 internal class LocalJavadocsIntegrationTest : JavadocsIntegrationTest()
@@ -38,8 +40,9 @@ internal class RemoteJavadocsIntegrationTest : JavadocsIntegrationTest()
 
 internal abstract class JavadocsIntegrationTest : JavadocsIntegrationSpecification() {
 
-    @Test
-    fun `should serve javadocs`() {
+    @ParameterizedTest
+    @ValueSource(strings = ["3.0.0", "latest"])
+    fun `should serve javadocs`(version: String) {
         // given: some javadocs file & metadata file
         val (repository, metadata) = useMetadata(
             repository = "releases",
@@ -56,7 +59,7 @@ internal abstract class JavadocsIntegrationTest : JavadocsIntegrationSpecificati
             )
 
         // when: client requests javadocs
-        val response = get("$base/javadoc/releases/gav/reposilite/3.0.0")
+        val response = get("$base/javadoc/releases/gav/reposilite/$version")
             .asString()
 
         // then: response contains javadocs container

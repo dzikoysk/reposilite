@@ -123,19 +123,21 @@ class JavadocFacade internal constructor(
         indexFile.readLines().joinToString(separator = "\n")
 
     private fun resolveGav(request: JavadocPageRequest): Result<Location, ErrorResponse> {
-        val segments = request.gav.toString().split('/')
-        val latestIndex = segments.indexOfLast { it == "latest" }
+        val (accessToken, repository, gav) = request
+        val segments = gav.toString().split('/')
+        val latestIndex = segments.lastIndexOf("latest")
         if (latestIndex < 0) {
-            return request.gav.asSuccess()
+            return gav.asSuccess()
         }
 
         val parent = Location.of(segments.take(latestIndex).joinToString("/"))
-        val version = mavenFacade.findLatestVersion(VersionLookupRequest(request.accessToken, request.repository, parent))
-            .orNull() ?: return request.gav.asSuccess()
-
-        return parent.resolveChild(version.version)
-            .map { it.resolve(segments.drop(latestIndex + 1).joinToString("/")) }
-            .flatMap { gav -> mavenFacade.canAccessResource(request.accessToken, request.repository, gav).map { gav } }
+        val suffix = segments.drop(latestIndex + 1).joinToString("/")
+        return mavenFacade.findLatestVersion(VersionLookupRequest(accessToken, repository, parent))
+            .orNull()
+            ?.let { version -> parent.resolveChild(version.version) }
+            ?.map { it.resolve(suffix) }
+            ?.flatMap { resolved -> mavenFacade.canAccessResource(accessToken, repository, resolved).map { resolved } }
+            ?: gav.asSuccess()
     }
 
     override fun getLogger(): Logger =

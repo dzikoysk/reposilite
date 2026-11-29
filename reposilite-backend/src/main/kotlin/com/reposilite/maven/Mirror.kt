@@ -38,11 +38,13 @@ data class MirrorHost(
         client.get(uriFor(gav), configuration.authorization, configuration.connectTimeout, configuration.readTimeout)
             .mapErr { error -> error.updateMessage { "$host: $it" } }
 
-    private fun uriFor(gav: Location): String =
-        when (client) {
-            is RepositoryLoopbackClient -> "$host/$gav"
-            else -> "$host/${gav.toUrlPath()}"
+    private fun uriFor(gav: Location): String {
+        val path = when (client) {
+            is RepositoryLoopbackClient -> gav.toString()
+            else -> gav.toUrlPath()
         }
+        return "${host.removeSuffix("/")}/$path"
+    }
 }
 
 enum class StoragePolicy {
