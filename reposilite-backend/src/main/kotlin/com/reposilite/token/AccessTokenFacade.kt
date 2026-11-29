@@ -164,12 +164,17 @@ class AccessTokenFacade internal constructor(
     fun hasPermission(identifier: AccessTokenIdentifier, permission: AccessTokenPermission): Boolean =
         identifier.type.getRepository().findAccessTokenPermissionsById(identifier).contains(permission)
 
-    fun hasPermissionTo(identifier: AccessTokenIdentifier, repositoryName: String, gav: Location, requiredPermission: RoutePermission): Boolean {
-        val path = "/$repositoryName/$gav"
-        return hasPermission(identifier, MANAGER) || identifier.type.getRepository()
+    @Deprecated("Use hasPermissionTo(identifier, repositoryName, gav, requiredPermission) for artifacts")
+    fun hasPermissionTo(identifier: AccessTokenIdentifier, toPath: String, requiredPermission: RoutePermission): Boolean =
+        hasRoutePermission(identifier, toPath, requiredPermission)
+
+    fun hasPermissionTo(identifier: AccessTokenIdentifier, repositoryName: String, gav: Location, requiredPermission: RoutePermission): Boolean =
+        hasRoutePermission(identifier, "/$repositoryName/$gav", requiredPermission)
+
+    internal fun hasRoutePermission(identifier: AccessTokenIdentifier, path: String, requiredPermission: RoutePermission): Boolean =
+        hasPermission(identifier, MANAGER) || identifier.type.getRepository()
             .findAccessTokenRoutesById(identifier)
             .any { it.hasPermissionTo(path, requiredPermission) }
-    }
 
     fun canSee(identifier: AccessTokenIdentifier, pathFragment: String): Boolean =
         hasPermission(identifier, MANAGER) || identifier.type.getRepository()
