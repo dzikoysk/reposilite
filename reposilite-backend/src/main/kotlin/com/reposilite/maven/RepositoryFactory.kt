@@ -84,18 +84,21 @@ internal class RepositoryFactory(
     private fun createMirroredHostConfiguration(configurationSource: MirroredRepositorySettings): MirrorHost? {
         val name = configurationSource.reference.trim()
 
-        if (name.isEmpty()) {
-            failureFacade.logger.warn("Empty reference value of mirrored repository found, skipping configuration entry.")
-            return null
+        val host = when {
+            name.isEmpty() -> {
+                failureFacade.logger.warn("Empty reference value of mirrored repository found, skipping configuration entry.")
+                return null
+            }
+            name.endsWith("/") -> name.substring(0, name.length - 1)
+            else -> name
         }
 
-        val localRepository = name.removeSuffix("/").takeIf { it in repositoriesNames }
         val remoteClient = when {
-            localRepository != null ->
+            repositoriesNames.contains(host) ->
                 RepositoryLoopbackClient(
                     authenticationFacade = authenticationFacade,
                     repositoryService = repositoryService,
-                    repositoryName = localRepository
+                    repositoryName = host
                 )
             else ->
                 configurationSource.httpProxy
@@ -105,7 +108,7 @@ internal class RepositoryFactory(
                     ?: remoteClientProvider.defaultClient
         }
 
-        return MirrorHost(localRepository ?: name, configurationSource, remoteClient)
+        return MirrorHost(host, configurationSource, remoteClient)
     }
 
 }

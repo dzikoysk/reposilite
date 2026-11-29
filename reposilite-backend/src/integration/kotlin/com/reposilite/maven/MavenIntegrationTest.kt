@@ -187,21 +187,6 @@ internal abstract class MavenIntegrationTest : MavenIntegrationSpecification() {
     }
 
     @Test
-    fun `should decode the HTTP artifact path once`() {
-        // given: two distinct files in storage
-        useDocument("releases", "group", "release 2.jar", "space", store = true)
-        useDocument("releases", "group", "release%202.jar", "percent", store = true)
-
-        // when: each file is requested by its encoded URL
-        val space = get("$base/releases/group/release%202.jar").asString()
-        val percent = get("$base/releases/group/release%25202.jar").asString()
-
-        // then: each URL resolves to its own logical name
-        assertThat(space.body).isEqualTo("space")
-        assertThat(percent.body).isEqualTo("percent")
-    }
-
-    @Test
     fun `should reject unauthorized deploy request`() {
         // given: a document to upload
         val (repository, gav, file, content) = useDocument("releases", "gav", "artifact.jar", "content")

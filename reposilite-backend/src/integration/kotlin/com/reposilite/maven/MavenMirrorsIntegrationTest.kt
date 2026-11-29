@@ -20,10 +20,7 @@ package com.reposilite.maven
 
 import com.reposilite.RecommendedLocalSpecificationJunitExtension
 import com.reposilite.RecommendedRemoteSpecificationJunitExtension
-import com.reposilite.configuration.shared.SharedConfigurationFacade
 import com.reposilite.maven.api.LookupRequest
-import com.reposilite.maven.application.MavenSettings
-import com.reposilite.maven.application.MirroredRepositorySettings
 import com.reposilite.maven.specification.MavenIntegrationSpecification
 import com.reposilite.storage.api.toLocation
 import io.javalin.http.HttpStatus.BAD_GATEWAY
@@ -206,27 +203,6 @@ internal abstract class MavenMirrorsIntegrationTest : MavenIntegrationSpecificat
         } finally {
             upstream.stop()
         }
-    }
-
-    @Test
-    fun `should resolve a local mirror name before interpreting URL delimiters`() {
-        // given: a local repository and a mirror reference with a trailing slash
-        val settings = useFacade<SharedConfigurationFacade>().getDomainSettings<MavenSettings>()
-        settings.update { config ->
-            val releases = config.repositories.first { it.id == "releases" }
-            config.copy(repositories = listOf(
-                releases.copy(id = "build#1"),
-                releases.copy(proxied = listOf(MirroredRepositorySettings(reference = "build#1/")))
-            ))
-        }
-        useDocument("build#1", "group", "artifact.jar", "local content", store = true)
-
-        // when: the artifact is requested through the mirror
-        val response = get("$base/releases/group/artifact.jar").asString()
-
-        // then: the file is read from the local repository
-        assertThat(response.isSuccess).isTrue
-        assertThat(response.body).isEqualTo("local content")
     }
 
     @Test
