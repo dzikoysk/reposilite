@@ -24,6 +24,7 @@ import com.reposilite.maven.api.LookupRequest
 import com.reposilite.maven.specification.MavenIntegrationSpecification
 import com.reposilite.storage.api.toLocation
 import io.javalin.http.HttpStatus.BAD_GATEWAY
+import io.javalin.http.HttpStatus.BAD_REQUEST
 import io.javalin.http.HttpStatus.NOT_FOUND
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -108,6 +109,15 @@ internal abstract class MavenMirrorsIntegrationTest : MavenIntegrationSpecificat
 
             // then: the request stops before it reaches the upstream
             assertThat(blocked.status).isEqualTo(NOT_FOUND.code)
+            assertThat(requests).isEmpty()
+
+            // when: the client hides the blocked group behind a current-directory segment
+            val dotted = get("$base/proxied/com/./blocked/notes.jar").asString()
+            val encodedDot = get("$base/proxied/com/%2E/blocked/notes.jar").asString()
+
+            // then: both requests are rejected before they reach the upstream
+            assertThat(dotted.status).isEqualTo(BAD_REQUEST.code)
+            assertThat(encodedDot.status).isEqualTo(BAD_REQUEST.code)
             assertThat(requests).isEmpty()
         } finally {
             upstream.stop()
