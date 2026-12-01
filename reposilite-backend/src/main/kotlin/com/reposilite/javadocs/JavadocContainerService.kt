@@ -223,7 +223,7 @@ internal class JavadocContainerService(
             }
 
             // GHSA-frvj-cfq4-3228: treat archive file name as external path that can be malicious
-            val resolved = Location.parse(file.name)
+            val resolved = Location.ofRequest(file.name)
                 .map { javadocUnpackPath.resolve(it.toPath()) }
                 .onError {
                     val sanitizedName = file.name.filterNot(Char::isISOControl)

@@ -17,7 +17,6 @@
 package com.reposilite.storage.api
 
 import com.reposilite.shared.ErrorResponse
-import com.reposilite.shared.badRequest
 import com.reposilite.shared.badRequestError
 import com.reposilite.storage.getExtension
 import java.net.URLEncoder
@@ -36,7 +35,7 @@ class Location private constructor(private val uri: String) {
 
         private val empty = Location("")
         private val multipleSlashes = Regex("/+")
-        private val pathOperator = Regex("\\.{2,}")
+        private val pathOperator = Regex("\\.{2,}|(^|/)\\.(/|$)")
         private val illegalCharacters = Regex("[:<>\"'\\\\|?*]")
 
         @JvmStatic
@@ -49,9 +48,6 @@ class Location private constructor(private val uri: String) {
 
         @JvmStatic
         fun ofRequest(uri: String): Result<Location, ErrorResponse> =
-            parse(uri).filter(Location::isCanonicalResourcePath) { badRequest("Resource path has to be canonical") }
-
-        internal fun parse(uri: String): Result<Location, ErrorResponse> =
             try {
                 of(uri).asSuccess()
             } catch (exception: UnsupportedLocationException) {
@@ -71,9 +67,6 @@ class Location private constructor(private val uri: String) {
             empty
 
     }
-
-    internal fun isCanonicalResourcePath(): Boolean =
-        uri.split('/').none { it == "." }
 
     internal fun toUrlPath(): String =
         uri.split('/').joinToString("/", transform = ::encodePathSegment)

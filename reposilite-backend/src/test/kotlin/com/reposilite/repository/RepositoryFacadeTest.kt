@@ -17,12 +17,9 @@
 package com.reposilite.repository
 
 import com.reposilite.repository.specification.RepositorySpecification
-import com.reposilite.storage.api.Location
-import com.reposilite.token.AccessTokenPermission.MANAGER
 import com.reposilite.web.api.ReposiliteRoute
 import io.javalin.community.routing.Route.BEFORE
 import io.javalin.community.routing.Route.GET
-import io.javalin.http.HttpStatus.BAD_REQUEST
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import panda.std.ResultAssertions.assertError
@@ -88,24 +85,6 @@ internal class RepositoryFacadeTest : RepositorySpecification() {
         // then: the error is returned without adding a registration
         assertThat(assertError(result)).contains("HTTP methods only")
         assertThat(repositoryFacade.getRegistrations()).isEmpty()
-    }
-
-    @Test
-    fun `should reject current directory path before checking access`() {
-        // given: a repository and a token with permission to modify its files
-        val repository = useRepository("cargo")
-        val token = createToken("manager").accessToken.identifier
-        accessTokenFacade.addPermission(token, MANAGER)
-        assertThat(repositoryFacade.canModifyResource(token, repository, Location.of("file"))).isTrue
-
-        // when: the current directory path is checked
-        val currentDirectory = Location.of(".")
-        val access = repositoryFacade.canAccessResource(token, repository, currentDirectory)
-        val modification = repositoryFacade.canModifyResource(token, repository, currentDirectory)
-
-        // then: the path is rejected despite the token's permissions
-        assertThat(assertError(access).status).isEqualTo(BAD_REQUEST.code)
-        assertThat(modification).isFalse
     }
 
 }

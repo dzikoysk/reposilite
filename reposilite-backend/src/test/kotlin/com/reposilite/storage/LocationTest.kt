@@ -38,7 +38,7 @@ class LocationTest {
     fun `should normalize benign surrounding and redundant slashes`() {
         assertThat(Location.of("/artifact").toPath().toString()).isEqualTo("artifact")
         assertThat(Location.of("group//artifact").toString()).isEqualTo("group/artifact")
-        assertThat(Location.of(".").toPath().toString()).isEqualTo("")
+        assertThat(Location.of("group/.m2/artifact").toString()).isEqualTo("group/.m2/artifact")
         assertThat(Location.of("/").toPath().toString()).isEqualTo("")
         assertThat(Location.of("").toPath().toString()).isEqualTo("")
     }
@@ -64,6 +64,10 @@ class LocationTest {
     fun `should reject paths with illegal characters or path operators`() {
         assertThatThrownBy { Location.of("group/../artifact") }.isInstanceOf(UnsupportedLocationException::class.java)
         assertThatThrownBy { Location.of("..") }.isInstanceOf(UnsupportedLocationException::class.java)
+        assertThatThrownBy { Location.of(".") }.isInstanceOf(UnsupportedLocationException::class.java)
+        assertThatThrownBy { Location.of("./artifact") }.isInstanceOf(UnsupportedLocationException::class.java)
+        assertThatThrownBy { Location.of("group/./artifact") }.isInstanceOf(UnsupportedLocationException::class.java)
+        assertThatThrownBy { Location.of("group/.") }.isInstanceOf(UnsupportedLocationException::class.java)
         assertThatThrownBy { Location.of("....//....//artifact") }.isInstanceOf(UnsupportedLocationException::class.java)
         assertThatThrownBy { Location.of("artifact-1.0..1.jar") }.isInstanceOf(UnsupportedLocationException::class.java)
         assertThatThrownBy { Location.of("group/c:/artifact") }.isInstanceOf(UnsupportedLocationException::class.java)
