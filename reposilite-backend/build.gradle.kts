@@ -68,7 +68,7 @@ dependencies {
         }
     }
 
-    val javalinRouting = "7.2.4"
+    val javalinRouting = "7.3.0"
     api("io.javalin.community.routing:routing-dsl:$javalinRouting")
 
     val bcrypt = "0.10.2"
