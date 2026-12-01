@@ -37,7 +37,7 @@
     "vue": "^3.5.46",
     "vue-axios": "^3.6.0",
     "vue-final-modal": "^5.0.1",
-    "vue-router": "^5.5.1",
+    "vue-router": "^5.5.3",
     "vue-upload-component": "^3.2.2",
     "vue3-tabs": "^0.1.13-beta.3"
   },
