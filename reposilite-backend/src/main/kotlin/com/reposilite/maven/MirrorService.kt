@@ -88,7 +88,9 @@ internal class MirrorService(
             accessToken = accessToken,
             hosts = hosts,
             parallel = repository.parallelMetadataLookupEnabled && gav.getSimpleName() == METADATA_FILE,
-        ) { mirror -> mirror.head(gav) }
+        ) { (host, config, client) ->
+            client.head(uriFor(host, gav), config.authorization, config.connectTimeout, config.readTimeout)
+        }
 
     fun findRemoteFile(
         repository: Repository,
@@ -142,7 +144,11 @@ internal class MirrorService(
         }
 
     private fun fetchFromRemoteHosts(repository: Repository, gav: Location, accessToken: AccessTokenIdentifier?, hosts: List<MirrorHost>): MirrorResolution<InputStream> =
-        searchInRemoteRepositories(repository, gav, accessToken, hosts) { mirror -> mirror.get(gav) }.let { remote ->
+        searchInRemoteRepositories(repository, gav, accessToken, hosts) { (host, config, client) ->
+            client
+                .get(uriFor(host, gav), config.authorization, config.connectTimeout, config.readTimeout)
+                .mapErr { error -> error.updateMessage { "$host: $it" } }
+        }.let { remote ->
             when {
                 remote is MirrorResolution.Resolved && remote.mirror.configuration.store ->
                     storeFile(repository, gav, remote.value).fold(
@@ -154,7 +160,11 @@ internal class MirrorService(
         }
 
     private fun fetchAndStoreFromRemoteHosts(repository: Repository, gav: Location, accessToken: AccessTokenIdentifier?, hosts: List<MirrorHost>): MirrorResolution<Unit> =
-        searchInRemoteRepositories(repository, gav, accessToken, hosts) { mirror -> mirror.get(gav) }.let { remote ->
+        searchInRemoteRepositories(repository, gav, accessToken, hosts) { (host, config, client) ->
+            client
+                .get(uriFor(host, gav), config.authorization, config.connectTimeout, config.readTimeout)
+                .mapErr { error -> error.updateMessage { "$host: $it" } }
+        }.let { remote ->
             when (remote) {
                 is MirrorResolution.Resolved -> repository.storageProvider.putFile(gav, remote.value).fold(
                     { MirrorResolution.Resolved(Unit, remote.mirror) },
@@ -165,6 +175,9 @@ internal class MirrorService(
                 MirrorResolution.NoEligibleHosts -> MirrorResolution.NoEligibleHosts
             }
         }
+
+    private fun uriFor(host: String, gav: Location): String =
+        "${host.removeSuffix("/")}/${gav.toUrlPath()}"
 
     private fun storeFile(repository: Repository, gav: Location, data: InputStream): Result<InputStream, ErrorResponse> =
         repository
