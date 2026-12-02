@@ -21,7 +21,7 @@ plugins {
 }
 
 node {
-    version.set("26.13.1")
+    version.set("26.14.0")
     download.set(true)
 }
 
