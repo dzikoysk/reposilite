@@ -26,11 +26,13 @@ import com.reposilite.storage.api.toLocation
 import io.javalin.http.HttpStatus.BAD_GATEWAY
 import io.javalin.http.HttpStatus.BAD_REQUEST
 import io.javalin.http.HttpStatus.NOT_FOUND
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.GZIPOutputStream
 import kong.unirest.core.HeaderNames.CONTENT_LENGTH
 import kong.unirest.core.HeaderNames.CONTENT_TYPE
 import kong.unirest.core.Unirest.get
@@ -119,6 +121,41 @@ internal abstract class MavenMirrorsIntegrationTest : MavenIntegrationSpecificat
             assertThat(dotted.status).isEqualTo(BAD_REQUEST.code)
             assertThat(encodedDot.status).isEqualTo(BAD_REQUEST.code)
             assertThat(requests).isEmpty()
+        } finally {
+            upstream.stop()
+        }
+    }
+
+    @Test
+    fun `should stream a decoded mirror response when HEAD describes different bytes`() {
+        // given: an upstream whose HEAD length differs from the gzip-decoded GET body
+        val gav = "com/reposilite/encoded.pom"
+        val content = "<project/>".repeat(4096).toByteArray()
+        val encoded = ByteArrayOutputStream().use { output ->
+            GZIPOutputStream(output).use { it.write(content) }
+            output.toByteArray()
+        }
+        val upstream = startProxiedHost { config ->
+            config.routes.head("/releases/$gav") { ctx -> ctx.header(CONTENT_LENGTH, "3") }
+            config.routes.get("/releases/$gav") { ctx -> ctx.header("Content-Encoding", "x-gzip").result(encoded) }
+        }
+
+        try {
+            // when: the artifact is streamed through a mirror that does not store files
+            val streamed = get("$base/proxied/$gav").asBytes()
+
+            // then: the decoded body is sent without a Content-Length header
+            assertThat(streamed.status).isEqualTo(200)
+            assertThat(streamed.body).isEqualTo(content)
+            assertThat(streamed.headers.get(CONTENT_LENGTH)).isEmpty()
+
+            // when: the artifact is fetched through a mirror that stores files
+            val stored = get("$base/proxied-stored/$gav").asBytes()
+
+            // then: the stored body is sent with its own length
+            assertThat(stored.status).isEqualTo(200)
+            assertThat(stored.body).isEqualTo(content)
+            assertThat(stored.headers.getFirst(CONTENT_LENGTH)).isEqualTo(content.size.toString())
         } finally {
             upstream.stop()
         }
