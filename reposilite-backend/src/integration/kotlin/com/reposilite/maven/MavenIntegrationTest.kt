@@ -95,20 +95,21 @@ internal abstract class MavenIntegrationTest : MavenIntegrationSpecification() {
 
     @Test
     fun `should serve a complete artifact when it is replaced during GET`() {
+        // given: an artifact that is replaced after the details lookup, just before the body lookup
         val (repository, gav, file, original) = useDocument("releases", "test", "artifact.jar", "old", true)
         val location = "$gav/$file".toLocation()
         val replacement = "new-content"
         val lookups = AtomicInteger()
-
-        // Publish the replacement after the details lookup, just before the body lookup.
         reposilite.extensions.registerEvent { event: PreResolveEvent ->
             if (event.repository.name == repository && event.gav == location && lookups.incrementAndGet() == 2) {
                 event.repository.storageProvider.putFile(location, replacement.byteInputStream()).get()
             }
         }
 
+        // when: the client downloads the artifact
         val response = get("$base/$repository/$location").asString()
 
+        // then: the Content-Length header matches the body that was actually sent
         assertThat(response.status).isEqualTo(200)
         assertThat(response.body).isIn(original, replacement)
         assertThat(response.headers.getFirst(CONTENT_LENGTH).toLong()).isEqualTo(response.body.toByteArray().size.toLong())

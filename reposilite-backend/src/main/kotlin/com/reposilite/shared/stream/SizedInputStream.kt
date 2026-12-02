@@ -20,6 +20,10 @@ import com.reposilite.storage.api.UNKNOWN_LENGTH
 import java.io.FilterInputStream
 import java.io.InputStream
 
+/**
+ * Remaining length of a [SizedInputStream], or [UNKNOWN_LENGTH] for any other stream.
+ * Wrapping a sized stream again hides its length, so the response falls back to chunked transfer.
+ */
 internal val InputStream.contentLength: Long
     get() = (this as? SizedInputStream)?.remaining ?: UNKNOWN_LENGTH
 

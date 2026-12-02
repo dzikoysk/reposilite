@@ -128,6 +128,7 @@ internal abstract class MavenMirrorsIntegrationTest : MavenIntegrationSpecificat
 
     @Test
     fun `should stream a decoded mirror response when HEAD describes different bytes`() {
+        // given: an upstream whose HEAD length differs from the gzip-decoded GET body
         val gav = "com/reposilite/encoded.pom"
         val content = "<project/>".repeat(4096).toByteArray()
         val encoded = ByteArrayOutputStream().use { output ->
@@ -140,10 +141,21 @@ internal abstract class MavenMirrorsIntegrationTest : MavenIntegrationSpecificat
         }
 
         try {
-            val response = get("$base/proxied/$gav").asBytes()
-            assertThat(response.status).isEqualTo(200)
-            assertThat(response.body).isEqualTo(content)
-            assertThat(response.headers.get(CONTENT_LENGTH)).allMatch { it == content.size.toString() }
+            // when: the artifact is streamed through a mirror that does not store files
+            val streamed = get("$base/proxied/$gav").asBytes()
+
+            // then: the decoded body is sent without a Content-Length header
+            assertThat(streamed.status).isEqualTo(200)
+            assertThat(streamed.body).isEqualTo(content)
+            assertThat(streamed.headers.get(CONTENT_LENGTH)).isEmpty()
+
+            // when: the artifact is fetched through a mirror that stores files
+            val stored = get("$base/proxied-stored/$gav").asBytes()
+
+            // then: the stored body is sent with its own length
+            assertThat(stored.status).isEqualTo(200)
+            assertThat(stored.body).isEqualTo(content)
+            assertThat(stored.headers.getFirst(CONTENT_LENGTH)).isEqualTo(content.size.toString())
         } finally {
             upstream.stop()
         }
