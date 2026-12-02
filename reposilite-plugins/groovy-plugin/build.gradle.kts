@@ -27,7 +27,7 @@ application {
 
 dependencies {
     compileOnly(project(":reposilite-backend"))
-    val groovy = "6.0.0"
+    val groovy = "6.0.1"
     implementation("org.apache.groovy:groovy:$groovy")
     runtimeOnly("org.apache.groovy:groovy-grape-ivy:$groovy")
     runtimeOnly("org.apache.groovy:groovy-callsite:$groovy")

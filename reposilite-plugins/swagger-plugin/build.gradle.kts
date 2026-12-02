@@ -27,7 +27,7 @@ application {
 
 dependencies {
     compileOnly(project(":reposilite-backend"))
-    implementation("io.javalin.community.openapi:javalin-swagger-plugin:7.2.4")
+    implementation("io.javalin.community.openapi:javalin-swagger-plugin:7.3.0")
 }
 
 tasks.withType<ShadowJar> {
