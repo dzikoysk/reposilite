@@ -21,7 +21,6 @@ import com.reposilite.repository.api.RepositoryVisibility.HIDDEN
 import com.reposilite.repository.api.RepositoryVisibility.PRIVATE
 import com.reposilite.repository.api.RepositoryVisibility.PUBLIC
 import com.reposilite.shared.ErrorResponse
-import com.reposilite.shared.badRequestError
 import com.reposilite.shared.toErrorResponse
 import com.reposilite.shared.unauthorizedError
 import com.reposilite.storage.api.Location
@@ -45,23 +44,18 @@ internal class RepositoryAccessResolver(
 
     fun canAccessResource(accessToken: AccessTokenIdentifier?, repository: RepositoryInfo, resourcePath: Location): Result<Unit, ErrorResponse> =
         when {
-            !resourcePath.isCanonicalResourcePath() -> badRequestError("Resource path has to be canonical")
             repository.visibility == PUBLIC || repository.visibility == HIDDEN -> Result.ok(Unit)
             else -> hasPermissionTo(accessToken, repository, resourcePath, READ)
         }
 
     fun canBrowseResource(accessToken: AccessTokenIdentifier?, repository: RepositoryInfo, resourcePath: Location): Result<Unit, ErrorResponse> =
         when {
-            !resourcePath.isCanonicalResourcePath() -> badRequestError("Resource path has to be canonical")
             repository.visibility == PUBLIC -> Result.ok(Unit)
             else -> hasPermissionTo(accessToken, repository, resourcePath, READ)
         }
 
     fun canModifyResource(accessToken: AccessTokenIdentifier?, repository: RepositoryInfo, resourcePath: Location): Boolean =
-        resourcePath.isCanonicalResourcePath() && hasPermissionTo(accessToken, repository, resourcePath, WRITE).isOk
-
-    private fun Location.isCanonicalResourcePath(): Boolean =
-        toString().split('/').none { it == "." }
+        hasPermissionTo(accessToken, repository, resourcePath, WRITE).isOk
 
     private fun hasPermissionTo(
         accessToken: AccessTokenIdentifier?,
@@ -72,7 +66,7 @@ internal class RepositoryAccessResolver(
         accessToken
             ?.let {
                 Result.`when`(
-                    accessTokenFacade.hasPermissionTo(accessToken, "/${repository.name}/$resourcePath", permission),
+                    accessTokenFacade.hasPermissionTo(accessToken, repository.name, resourcePath, permission),
                     { },
                     { FORBIDDEN.toErrorResponse("You must be the token owner or a manager to access this.") }
                 )

@@ -89,7 +89,7 @@ internal class MirrorService(
             hosts = hosts,
             parallel = repository.parallelMetadataLookupEnabled && gav.getSimpleName() == METADATA_FILE,
         ) { (host, config, client) ->
-            client.head("${host.removeSuffix("/")}/$gav", config.authorization, config.connectTimeout, config.readTimeout)
+            client.head(uriFor(host, gav), config.authorization, config.connectTimeout, config.readTimeout)
         }
 
     fun findRemoteFile(
@@ -146,7 +146,7 @@ internal class MirrorService(
     private fun fetchFromRemoteHosts(repository: Repository, gav: Location, accessToken: AccessTokenIdentifier?, hosts: List<MirrorHost>): MirrorResolution<InputStream> =
         searchInRemoteRepositories(repository, gav, accessToken, hosts) { (host, config, client) ->
             client
-                .get("${host.removeSuffix("/")}/$gav", config.authorization, config.connectTimeout, config.readTimeout)
+                .get(uriFor(host, gav), config.authorization, config.connectTimeout, config.readTimeout)
                 .mapErr { error -> error.updateMessage { "$host: $it" } }
         }.let { remote ->
             when {
@@ -162,7 +162,7 @@ internal class MirrorService(
     private fun fetchAndStoreFromRemoteHosts(repository: Repository, gav: Location, accessToken: AccessTokenIdentifier?, hosts: List<MirrorHost>): MirrorResolution<Unit> =
         searchInRemoteRepositories(repository, gav, accessToken, hosts) { (host, config, client) ->
             client
-                .get("${host.removeSuffix("/")}/$gav", config.authorization, config.connectTimeout, config.readTimeout)
+                .get(uriFor(host, gav), config.authorization, config.connectTimeout, config.readTimeout)
                 .mapErr { error -> error.updateMessage { "$host: $it" } }
         }.let { remote ->
             when (remote) {
@@ -175,6 +175,9 @@ internal class MirrorService(
                 MirrorResolution.NoEligibleHosts -> MirrorResolution.NoEligibleHosts
             }
         }
+
+    private fun uriFor(host: String, gav: Location): String =
+        "${host.removeSuffix("/")}/${gav.toUrlPath()}"
 
     private fun storeFile(repository: Repository, gav: Location, data: InputStream): Result<InputStream, ErrorResponse> =
         repository

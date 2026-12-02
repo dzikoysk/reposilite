@@ -92,7 +92,7 @@ class HttpRemoteClientTest {
     @Test
     fun `should resolve remote file details`() {
         val lastModified = Instant.parse("2026-08-30T12:00:00Z")
-        server.createContext("/artifact.jar") { exchange ->
+        server.createContext("/release #1+100%.jar") { exchange ->
             assertThat(exchange.requestMethod).isEqualTo("HEAD")
             exchange.responseHeaders.set("Content-Length", REMOTE_CONTENT.size.toString())
             exchange.responseHeaders.set("Content-Type", "application/java-archive")
@@ -101,9 +101,9 @@ class HttpRemoteClientTest {
             exchange.close()
         }
 
-        val details = client.head(url("/artifact.jar"), null, 3, 15).get() as DocumentInfo
+        val details = client.head(url("/release%20%231%2B100%25.jar"), null, 3, 15).get() as DocumentInfo
 
-        assertThat(details.name).isEqualTo("artifact.jar")
+        assertThat(details.name).isEqualTo("release #1+100%.jar")
         assertThat(details.contentLength).isEqualTo(REMOTE_CONTENT.size.toLong())
         assertThat(details.contentType.toString()).isEqualTo("application/java-archive")
         assertThat(details.lastModifiedTime).isEqualTo(lastModified)

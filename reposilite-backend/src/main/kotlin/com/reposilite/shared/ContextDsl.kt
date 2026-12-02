@@ -18,7 +18,9 @@ package com.reposilite.shared
 
 import com.reposilite.journalist.Logger
 import com.reposilite.shared.extensions.uri
+import com.reposilite.storage.api.Location
 import com.reposilite.token.AccessTokenFacade
+import com.reposilite.token.AccessTokenIdentifier
 import com.reposilite.token.AccessTokenPermission.MANAGER
 import com.reposilite.token.RoutePermission
 import com.reposilite.token.api.AccessTokenDto
@@ -72,16 +74,15 @@ class ContextDsl<R>(
             .onError { response = it.asError() }
     }
 
+    @Deprecated("Use authorized(repositoryName, gav, init) for artifacts")
+    fun authorized(to: String = ctx.uri(), init: AccessTokenDto.() -> Unit) =
+        authorize(init) { identifier, permission -> accessTokenFacade.hasRoutePermission(identifier, to, permission) }
+
     /**
      * Request was created by valid access token and the token has access to the requested path
      */
-    fun authorized(to: String = ctx.uri(), init: AccessTokenDto.() -> Unit) {
-        authenticated {
-            isAuthorized(to)
-                .peek { init(this) }
-                .onError { response = it.asError() }
-        }
-    }
+    fun authorized(repositoryName: String, gav: Location, init: AccessTokenDto.() -> Unit) =
+        authorize(init) { identifier, permission -> accessTokenFacade.hasPermissionTo(identifier, repositoryName, gav, permission) }
 
     /**
      * Request was created with manager access token
@@ -106,19 +107,20 @@ class ContextDsl<R>(
     inline fun <reified T : Any> body() =
         ctx.bodyAsClass(T::class.java)
 
-    private fun isAuthorized(to: String): Result<Unit, ErrorResponse> {
-        val requiredPermission = METHOD_PERMISSIONS[ctx.method()]
-            ?: return METHOD_NOT_ALLOWED.toErrorResult("Authorization is not supported for ${ctx.method()} requests")
+    private fun authorize(init: AccessTokenDto.() -> Unit, hasPermission: (AccessTokenIdentifier, RoutePermission) -> Boolean) {
+        authenticationResult.value
+            .flatMap { token ->
+                val permission = METHOD_PERMISSIONS[ctx.method()]
+                    ?: return@flatMap METHOD_NOT_ALLOWED.toErrorResult("Authorization is not supported for ${ctx.method()} requests")
 
-        return isManager()
-            .flatMapErr { _ ->
-                authenticationResult.value
-                    .filter(
-                        { accessTokenFacade.hasPermissionTo(it.identifier, to, requiredPermission) },
-                        { FORBIDDEN.toErrorResponse("This token is not authorized to access this path") }
-                    )
-                    .mapToUnit()
+                Result.`when`(
+                    hasPermission(token.identifier, permission),
+                    { token },
+                    { FORBIDDEN.toErrorResponse("This token is not authorized to access this path") }
+                )
             }
+            .peek { init(it) }
+            .onError { response = it.asError() }
     }
 
     fun isManager(): Result<Unit, ErrorResponse> =

@@ -123,16 +123,12 @@ internal abstract class StorageProviderIntegrationTest : StorageProviderSpecific
         // given: a file in storage so a successful root-delete would be observable
         storageProvider.putFile("/keep/me.jar".toLocation(), "content".byteInputStream())
 
-        // when: a client attempts to delete locations that collapse to the repository root
-        //   - "."  : Location.of(".")  -> Path("").normalize() -> resolves to rootDirectory itself
-        //   - "/"  : Location.of("/")  -> "" after leading-slash strip -> Location.empty()
-        listOf(".", "/").forEach { rootLike ->
-            val response = storageProvider.removeFile(rootLike.toLocation())
+        // when: a client attempts to delete "/", which collapses to the repository root
+        val response = storageProvider.removeFile("/".toLocation())
 
-            // then: provider must reject the request and leave existing files intact
-            assertError(response)
-            assertThat(storageProvider.exists("/keep/me.jar".toLocation())).isTrue
-        }
+        // then: provider must reject the request and leave existing files intact
+        assertError(response)
+        assertThat(storageProvider.exists("/keep/me.jar".toLocation())).isTrue
     }
 
     @Test

@@ -32,6 +32,8 @@ import io.javalin.http.HttpStatus.UNAUTHORIZED
 import panda.std.Option
 import panda.std.Result
 import java.io.InputStream
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets.UTF_8
 
 internal class RepositoryLoopbackClient(
     private val authenticationFacade: AuthenticationFacade,
@@ -68,6 +70,6 @@ internal class RepositoryLoopbackClient(
             )
 
     private fun toGav(uri: String): Location =
-        uri.substring(repositoryName.length + 1).toLocation()
+        URLDecoder.decode(uri.substring(repositoryName.length + 1), UTF_8).toLocation()
 
 }

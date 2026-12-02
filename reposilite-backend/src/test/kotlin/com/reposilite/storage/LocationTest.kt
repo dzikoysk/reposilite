@@ -38,7 +38,7 @@ class LocationTest {
     fun `should normalize benign surrounding and redundant slashes`() {
         assertThat(Location.of("/artifact").toPath().toString()).isEqualTo("artifact")
         assertThat(Location.of("group//artifact").toString()).isEqualTo("group/artifact")
-        assertThat(Location.of(".").toPath().toString()).isEqualTo("")
+        assertThat(Location.of("group/.m2/artifact").toString()).isEqualTo("group/.m2/artifact")
         assertThat(Location.of("/").toPath().toString()).isEqualTo("")
         assertThat(Location.of("").toPath().toString()).isEqualTo("")
     }
@@ -50,9 +50,24 @@ class LocationTest {
     }
 
     @Test
+    fun `should resolve one literal child name`() {
+        val group = Location.of("group")
+        val child = group.resolveChild("build #1+100%.jar").get()
+
+        assertThat(child.getSimpleName()).isEqualTo("build #1+100%.jar")
+        assertThat(child.toUrlPath()).isEqualTo("group/build%20%231%2B100%25.jar")
+        assertThat(group.resolveChild("other/name.jar").isErr).isTrue()
+        assertThat(group.resolveChild("").isErr).isTrue()
+    }
+
+    @Test
     fun `should reject paths with illegal characters or path operators`() {
         assertThatThrownBy { Location.of("group/../artifact") }.isInstanceOf(UnsupportedLocationException::class.java)
         assertThatThrownBy { Location.of("..") }.isInstanceOf(UnsupportedLocationException::class.java)
+        assertThatThrownBy { Location.of(".") }.isInstanceOf(UnsupportedLocationException::class.java)
+        assertThatThrownBy { Location.of("./artifact") }.isInstanceOf(UnsupportedLocationException::class.java)
+        assertThatThrownBy { Location.of("group/./artifact") }.isInstanceOf(UnsupportedLocationException::class.java)
+        assertThatThrownBy { Location.of("group/.") }.isInstanceOf(UnsupportedLocationException::class.java)
         assertThatThrownBy { Location.of("....//....//artifact") }.isInstanceOf(UnsupportedLocationException::class.java)
         assertThatThrownBy { Location.of("artifact-1.0..1.jar") }.isInstanceOf(UnsupportedLocationException::class.java)
         assertThatThrownBy { Location.of("group/c:/artifact") }.isInstanceOf(UnsupportedLocationException::class.java)
@@ -70,6 +85,7 @@ class LocationTest {
 
     @Test
     fun `should reject untrusted requests with illegal characters or operators`() {
+        assertThat(Location.ofRequest("group/./artifact").isErr).isTrue()
         assertThat(Location.ofRequest("group/c:/artifact").isErr).isTrue()
         assertThat(Location.ofRequest("group/../../artifact").isErr).isTrue()
         assertThat(Location.ofRequest("group/<artifact").isErr).isTrue()
