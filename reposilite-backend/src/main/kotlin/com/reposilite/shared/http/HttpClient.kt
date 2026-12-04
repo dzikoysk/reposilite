@@ -16,8 +16,8 @@
 
 package com.reposilite.shared.http
 
-import java.io.EOFException
 import java.io.FilterInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.Proxy
@@ -140,10 +140,10 @@ private class FixedLengthBody(private val source: InputStream, private val expec
     private var received = 0L
 
     override fun read(): Int =
-        source.read().also { if (it >= 0) received++ }
+        source.read().also { if (it >= 0) received++ else verifyComplete() }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-        source.read(buffer, offset, length).also { if (it > 0) received += it }
+        source.read(buffer, offset, length).also { if (it > 0) received += it else if (it < 0) verifyComplete() }
 
     override fun available(): Int =
         source.available()
@@ -153,15 +153,14 @@ private class FixedLengthBody(private val source: InputStream, private val expec
 
     fun verifyComplete() {
         if (received != expected) {
-            throw IncompleteResponseException(expected, received)
+            throw UpstreamResponseException("Expected $expected bytes from upstream, received $received")
         }
     }
 
 }
 
-/** The upstream closed the response before sending the declared Content-Length. */
-internal class IncompleteResponseException(expected: Long, received: Long) :
-    EOFException("Expected $expected bytes from upstream, received $received")
+/** Reading the upstream response body failed, so the upstream is to blame rather than local storage. */
+internal class UpstreamResponseException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 private class DisconnectingInputStream(
     delegate: InputStream,
@@ -170,10 +169,18 @@ private class DisconnectingInputStream(
 ) : FilterInputStream(delegate) {
 
     override fun read(): Int =
-        super.read().also { if (it == -1) fixedLength?.verifyComplete() }
+        readUpstream { super.read() }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-        super.read(buffer, offset, length).also { if (it == -1) fixedLength?.verifyComplete() }
+        readUpstream { super.read(buffer, offset, length) }
+
+    private inline fun readUpstream(read: () -> Int): Int =
+        try {
+            read().also { if (it == -1) fixedLength?.verifyComplete() }
+        } catch (exception: IOException) {
+            throw exception as? UpstreamResponseException
+                ?: UpstreamResponseException("Cannot read upstream response: ${exception.message ?: exception.javaClass.simpleName}", exception)
+        }
 
     override fun close() {
         response.use { _ ->
