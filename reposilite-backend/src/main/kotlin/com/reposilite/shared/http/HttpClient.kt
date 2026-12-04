@@ -93,15 +93,21 @@ internal class HttpResponse(private val connection: HttpURLConnection) : AutoClo
     val contentEncoding: String? = connection.contentEncoding
     val contentLength: Long = connection.contentLengthLong
 
+    /**
+     * Declared length of the encoded body, or null when the response does not declare one.
+     * Nexus can send a misleading Content-Length on chunked responses, so chunked responses have no length.
+     * ~ https://github.com/dzikoysk/reposilite/issues/549
+     */
+    val encodedLength: Long? =
+        contentLength.takeIf { it >= 0 && connection.getHeaderField("Transfer-Encoding") == null }
+
     fun getHeader(name: String): String? =
         connection.getHeaderField(name)
 
     fun openBody(): InputStream {
         return try {
             val raw = connection.inputStream
-            val fixedLength = if (contentLength >= 0 && getHeader("Transfer-Encoding") == null) {
-                FixedLengthBody(raw, contentLength)
-            } else null
+            val fixedLength = encodedLength?.let { FixedLengthBody(raw, it) }
             val body = fixedLength ?: raw
             val content = when (contentEncoding?.trim()?.lowercase(ENGLISH)) {
                 "gzip", "x-gzip" -> GZIPInputStream(body)
@@ -147,11 +153,15 @@ private class FixedLengthBody(private val source: InputStream, private val expec
 
     fun verifyComplete() {
         if (received != expected) {
-            throw EOFException("Expected $expected bytes from upstream, received $received")
+            throw IncompleteResponseException(expected, received)
         }
     }
 
 }
+
+/** The upstream closed the response before sending the declared Content-Length. */
+internal class IncompleteResponseException(expected: Long, received: Long) :
+    EOFException("Expected $expected bytes from upstream, received $received")
 
 private class DisconnectingInputStream(
     delegate: InputStream,

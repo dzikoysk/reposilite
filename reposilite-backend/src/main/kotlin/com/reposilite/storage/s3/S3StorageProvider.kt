@@ -110,23 +110,28 @@ class S3StorageProvider(
             val temporary = File.createTempFile("reposilite-", "-s3-put")
 
             try {
+                // Source stream failures belong to the caller, as in FileSystemStorageProvider
                 temporary.outputStream().use { destination ->
                     data.copyTo(destination)
                 }
-
-                val builder = PutObjectRequest.builder()
-                builder.bucket(bucket)
-                builder.key(location.toBucketKey())
-                builder.contentType(ContentType.mimeTypeByExtension(location.getExtension()) ?: OCTET_STREAM)
-                builder.contentLength(temporary.length())
-                s3.putObject(builder.build(), RequestBody.fromFile(temporary))
-                ok(Unit)
-            } catch (ioException: IOException) {
-                failureFacade.throwException("S3 Storage Provider failed with IO Exception", ioException)
-                internalServerError("Failed to write $location")
+                upload(location, temporary)
             } finally {
                 temporary.delete()
             }
+        }
+
+    private fun upload(location: Location, file: File): Result<Unit, ErrorResponse> =
+        try {
+            val builder = PutObjectRequest.builder()
+            builder.bucket(bucket)
+            builder.key(location.toBucketKey())
+            builder.contentType(ContentType.mimeTypeByExtension(location.getExtension()) ?: OCTET_STREAM)
+            builder.contentLength(file.length())
+            s3.putObject(builder.build(), RequestBody.fromFile(file))
+            ok(Unit)
+        } catch (ioException: IOException) {
+            failureFacade.throwException("S3 Storage Provider failed with IO Exception", ioException)
+            internalServerError("Failed to write $location")
         }
 
     override fun getFile(location: Location): Result<InputStream, ErrorResponse> =

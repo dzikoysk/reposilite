@@ -24,7 +24,6 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
-import java.io.EOFException
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -91,6 +90,7 @@ class HttpClientTest {
 
     @Test
     fun `should reject an incomplete encoded response even when gzip reaches its trailer`() {
+        // given: a gzip response that declares one byte more than it sends
         val compressed = ByteArrayOutputStream().use { output ->
             GZIPOutputStream(output).use { it.write(CONTENT) }
             output.toByteArray()
@@ -103,8 +103,10 @@ class HttpClientTest {
             exchange.close()
         }
 
+        // when: the client reads the whole body
         client.execute(requestForPath("/artifact.jar")).openBody().use { body ->
-            assertThatThrownBy { body.readAllBytes() }.isInstanceOf(EOFException::class.java)
+            // then: the missing byte is reported even though gzip decoding completed
+            assertThatThrownBy { body.readAllBytes() }.isInstanceOf(IncompleteResponseException::class.java)
         }
     }
 

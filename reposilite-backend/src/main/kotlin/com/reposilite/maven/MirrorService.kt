@@ -22,11 +22,14 @@ import com.reposilite.maven.StoragePolicy.PRIORITIZE_UPSTREAM_METADATA
 import com.reposilite.maven.api.METADATA_FILE
 import com.reposilite.maven.application.MirroredRepositorySettings
 import com.reposilite.shared.ErrorResponse
+import com.reposilite.shared.http.IncompleteResponseException
 import com.reposilite.shared.internalServer
+import com.reposilite.shared.toErrorResponse
 import com.reposilite.status.FailureFacade
 import com.reposilite.storage.api.FileDetails
 import com.reposilite.storage.api.Location
 import com.reposilite.token.AccessTokenIdentifier
+import io.javalin.http.HttpStatus.BAD_GATEWAY
 import panda.std.Blank
 import panda.std.Result
 import panda.std.Result.error
@@ -151,10 +154,7 @@ internal class MirrorService(
         }.let { remote ->
             when {
                 remote is MirrorResolution.Resolved && remote.mirror.configuration.store ->
-                    storeFile(repository, gav, remote.value).fold(
-                        { MirrorResolution.Resolved(it, remote.mirror) },
-                        { MirrorResolution.Failed(it, MirrorFailureSource.LOCAL) },
-                    )
+                    storeRemote(remote, gav) { storeFile(repository, gav, it) }
                 else -> remote
             }
         }
@@ -166,10 +166,7 @@ internal class MirrorService(
                 .mapErr { error -> error.updateMessage { "$host: $it" } }
         }.let { remote ->
             when (remote) {
-                is MirrorResolution.Resolved -> repository.storageProvider.putFile(gav, remote.value).fold(
-                    { MirrorResolution.Resolved(Unit, remote.mirror) },
-                    { MirrorResolution.Failed(it, MirrorFailureSource.LOCAL) },
-                )
+                is MirrorResolution.Resolved -> storeRemote(remote, gav) { repository.storageProvider.putFile(gav, it) }
                 is MirrorResolution.Failed -> remote
                 MirrorResolution.NotFound -> MirrorResolution.NotFound
                 MirrorResolution.NoEligibleHosts -> MirrorResolution.NoEligibleHosts
@@ -178,6 +175,17 @@ internal class MirrorService(
 
     private fun uriFor(host: String, gav: Location): String =
         "${host.removeSuffix("/")}/${gav.toUrlPath()}"
+
+    private fun <T> storeRemote(remote: MirrorResolution.Resolved<InputStream>, gav: Location, store: (InputStream) -> Result<T, ErrorResponse>): MirrorResolution<T> =
+        try {
+            store(remote.value).fold(
+                { MirrorResolution.Resolved(it, remote.mirror) },
+                { MirrorResolution.Failed(it, MirrorFailureSource.LOCAL) },
+            )
+        } catch (incomplete: IncompleteResponseException) {
+            logger.warn("MirrorService | Incomplete response from '${remote.mirror.host}' for '$gav': ${incomplete.message}")
+            MirrorResolution.Failed(BAD_GATEWAY.toErrorResponse("${remote.mirror.host}: ${incomplete.message}"))
+        }
 
     private fun storeFile(repository: Repository, gav: Location, data: InputStream): Result<InputStream, ErrorResponse> =
         repository

@@ -189,6 +189,7 @@ internal abstract class MavenMirrorsIntegrationTest : MavenIntegrationSpecificat
 
     @Test
     fun `should retry an incomplete mirror download without caching the partial file`() {
+        // given: an upstream that cuts the first download short and serves the full file afterwards
         val gav = "com/reposilite/incomplete.jar"
         val content = "complete artifact".toByteArray()
         val first = AtomicBoolean(true)
@@ -207,11 +208,18 @@ internal abstract class MavenMirrorsIntegrationTest : MavenIntegrationSpecificat
         }
 
         try {
+            // when: the client requests the artifact while the upstream cuts the response short
             val url = "$base/proxied-stored/$gav"
-            assertThat(get(url).asEmpty().isSuccess).isFalse()
+            val incomplete = get(url).asEmpty()
+
+            // then: the upstream failure is reported and the partial file is not stored
+            assertThat(incomplete.status).isEqualTo(BAD_GATEWAY.code)
             assertThat(mavenFacade.getRepository("proxied-stored")!!.storageProvider.exists(gav.toLocation())).isFalse()
 
+            // when: the client retries after the upstream recovers
             val retry = get(url).asBytes()
+
+            // then: the complete artifact is served
             assertThat(retry.status).isEqualTo(200)
             assertThat(retry.body).isEqualTo(content)
         } finally {
