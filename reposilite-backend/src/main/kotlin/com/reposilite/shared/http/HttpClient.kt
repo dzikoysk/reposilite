@@ -17,6 +17,7 @@
 package com.reposilite.shared.http
 
 import java.io.FilterInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.Proxy
@@ -92,17 +93,28 @@ internal class HttpResponse(private val connection: HttpURLConnection) : AutoClo
     val contentEncoding: String? = connection.contentEncoding
     val contentLength: Long = connection.contentLengthLong
 
+    /**
+     * Declared length of the encoded body, or null when the response does not declare one.
+     * Nexus can send a misleading Content-Length on chunked responses, so chunked responses have no length.
+     * ~ https://github.com/dzikoysk/reposilite/issues/549
+     */
+    val encodedLength: Long? =
+        contentLength.takeIf { it >= 0 && connection.getHeaderField("Transfer-Encoding") == null }
+
     fun getHeader(name: String): String? =
         connection.getHeaderField(name)
 
     fun openBody(): InputStream {
         return try {
+            val raw = connection.inputStream
+            val fixedLength = encodedLength?.let { FixedLengthBody(raw, it) }
+            val body = fixedLength ?: raw
             val content = when (contentEncoding?.trim()?.lowercase(ENGLISH)) {
-                "gzip", "x-gzip" -> GZIPInputStream(connection.inputStream)
-                else -> connection.inputStream
+                "gzip", "x-gzip" -> GZIPInputStream(body)
+                else -> body
             }
 
-            DisconnectingInputStream(content, this)
+            DisconnectingInputStream(content, this, fixedLength)
         } catch (exception: Exception) {
             close()
             throw exception
@@ -122,7 +134,53 @@ internal class HttpResponse(private val connection: HttpURLConnection) : AutoClo
 
 }
 
-private class DisconnectingInputStream(delegate: InputStream, private val response: HttpResponse) : FilterInputStream(delegate) {
+/** Counts the encoded response bytes, including bytes consumed by the gzip decoder. */
+private class FixedLengthBody(private val source: InputStream, private val expected: Long) : InputStream() {
+
+    private var received = 0L
+
+    override fun read(): Int =
+        source.read().also { if (it >= 0) received++ else verifyComplete() }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        source.read(buffer, offset, length).also { if (it > 0) received += it else if (it < 0) verifyComplete() }
+
+    override fun available(): Int =
+        source.available()
+
+    override fun close() =
+        source.close()
+
+    fun verifyComplete() {
+        if (received != expected) {
+            throw UpstreamResponseException("Expected $expected bytes from upstream, received $received")
+        }
+    }
+
+}
+
+/** Reading the upstream response body failed, so the upstream is to blame rather than local storage. */
+internal class UpstreamResponseException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+private class DisconnectingInputStream(
+    delegate: InputStream,
+    private val response: HttpResponse,
+    private val fixedLength: FixedLengthBody?,
+) : FilterInputStream(delegate) {
+
+    override fun read(): Int =
+        readUpstream { super.read() }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        readUpstream { super.read(buffer, offset, length) }
+
+    private inline fun readUpstream(read: () -> Int): Int =
+        try {
+            read().also { if (it == -1) fixedLength?.verifyComplete() }
+        } catch (exception: IOException) {
+            throw exception as? UpstreamResponseException
+                ?: UpstreamResponseException("Cannot read upstream response: ${exception.message ?: exception.javaClass.simpleName}", exception)
+        }
 
     override fun close() {
         response.use { _ ->

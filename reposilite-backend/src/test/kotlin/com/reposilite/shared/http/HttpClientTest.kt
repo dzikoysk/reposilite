@@ -19,6 +19,7 @@ package com.reposilite.shared.http
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -29,8 +30,10 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.nio.charset.StandardCharsets.ISO_8859_1
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit.SECONDS
 import java.util.concurrent.atomic.AtomicReference
@@ -88,6 +91,75 @@ class HttpClientTest {
     }
 
     @Test
+    fun `should reject an incomplete encoded response even when gzip reaches its trailer`() {
+        // given: a gzip response that declares one byte more than it sends
+        val compressed = ByteArrayOutputStream().use { output ->
+            GZIPOutputStream(output).use { it.write(CONTENT) }
+            output.toByteArray()
+        }
+        server.createContext("/artifact.jar") { exchange ->
+            exchange.responseHeaders.set("Content-Encoding", "gzip")
+            exchange.responseHeaders.set("Connection", "close")
+            exchange.sendResponseHeaders(200, compressed.size + 1L)
+            exchange.responseBody.write(compressed)
+            exchange.close()
+        }
+
+        // when: the client reads the whole body
+        client.execute(requestForPath("/artifact.jar")).openBody().use { body ->
+            // then: the missing byte is reported even though gzip decoding completed
+            assertThatThrownBy { body.readAllBytes() }.isInstanceOf(UpstreamResponseException::class.java)
+        }
+    }
+
+    @Test
+    fun `should report a gzip response cut inside its trailer as an upstream failure`() {
+        // given: a gzip response that ends before its trailer is complete
+        val compressed = ByteArrayOutputStream().use { output ->
+            GZIPOutputStream(output).use { it.write(CONTENT) }
+            output.toByteArray()
+        }
+        server.createContext("/artifact.jar") { exchange ->
+            exchange.responseHeaders.set("Content-Encoding", "gzip")
+            exchange.responseHeaders.set("Connection", "close")
+            exchange.sendResponseHeaders(200, compressed.size.toLong())
+            exchange.responseBody.write(compressed, 0, compressed.size - 4)
+            exchange.close()
+        }
+
+        // when: the client reads the whole body
+        client.execute(requestForPath("/artifact.jar")).openBody().use { body ->
+            // then: the decoder failure is reported as an upstream failure
+            assertThatThrownBy { body.readAllBytes() }.isInstanceOf(UpstreamResponseException::class.java)
+        }
+    }
+
+    @Test
+    fun `should report a read timeout in the middle of the body as an upstream failure`() {
+        // given: an upstream that stops sending in the middle of the body
+        val released = CountDownLatch(1)
+        server.createContext("/artifact.jar") { exchange ->
+            exchange.sendResponseHeaders(200, CONTENT.size.toLong())
+            exchange.responseBody.write(CONTENT, 0, 1)
+            exchange.responseBody.flush()
+            released.await(5, SECONDS)
+            exchange.close()
+        }
+
+        try {
+            // when: the client reads the whole body with a short read timeout
+            client.execute(request(url("/artifact.jar"), readTimeoutInMillis = 200)).openBody().use { body ->
+                // then: the timeout is reported as an upstream failure
+                assertThatThrownBy { body.readAllBytes() }
+                    .isInstanceOf(UpstreamResponseException::class.java)
+                    .hasCauseInstanceOf(SocketTimeoutException::class.java)
+            }
+        } finally {
+            released.countDown()
+        }
+    }
+
+    @Test
     fun `should follow redirects without forwarding authorization`() {
         val redirectedAuthorization = AtomicReference<String?>()
         val redirectedPrivateToken = AtomicReference<String?>()
@@ -132,13 +204,13 @@ class HttpClientTest {
     private fun requestForPath(path: String, headers: Map<String, String> = emptyMap()): HttpRequest =
         request(url(path), headers)
 
-    private fun request(url: String, headers: Map<String, String> = emptyMap()): HttpRequest =
+    private fun request(url: String, headers: Map<String, String> = emptyMap(), readTimeoutInMillis: Int = 15_000): HttpRequest =
         HttpRequest(
             method = "GET",
             url = URI(url).toURL(),
             headers = headers,
             connectTimeoutInMillis = 3000,
-            readTimeoutInMillis = 15_000,
+            readTimeoutInMillis = readTimeoutInMillis,
         )
 
     private fun url(path: String): String =

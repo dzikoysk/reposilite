@@ -31,6 +31,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPOutputStream
 import kong.unirest.core.HeaderNames.CONTENT_LENGTH
@@ -181,6 +182,46 @@ internal abstract class MavenMirrorsIntegrationTest : MavenIntegrationSpecificat
                 .contains("502︱</span>Bad Gateway")
             assertThat(response.headers.getFirst(CONTENT_LENGTH)).isNotEqualTo("100")
             assertThat(response.headers.getFirst(CONTENT_TYPE)).startsWith("text/html")
+        } finally {
+            upstream.stop()
+        }
+    }
+
+    @Test
+    fun `should retry an incomplete mirror download without caching the partial file`() {
+        // given: an upstream that cuts the first download short and serves the full file afterwards
+        val gav = "com/reposilite/incomplete.jar"
+        val content = "complete artifact".toByteArray()
+        val first = AtomicBoolean(true)
+        val upstream = startProxiedHost { config ->
+            config.routes.head("/releases/$gav") { ctx -> ctx.header(CONTENT_LENGTH, content.size.toString()) }
+            config.routes.get("/releases/$gav") { ctx ->
+                if (first.getAndSet(false)) {
+                    ctx.res().setContentLength(content.size)
+                    ctx.res().setHeader("Connection", "close")
+                    ctx.res().outputStream.write(content, 0, 1)
+                    ctx.res().flushBuffer()
+                } else {
+                    ctx.result(content)
+                }
+            }
+        }
+
+        try {
+            // when: the client requests the artifact while the upstream cuts the response short
+            val url = "$base/proxied-stored/$gav"
+            val incomplete = get(url).asEmpty()
+
+            // then: the upstream failure is reported and the partial file is not stored
+            assertThat(incomplete.status).isEqualTo(BAD_GATEWAY.code)
+            assertThat(mavenFacade.getRepository("proxied-stored")!!.storageProvider.exists(gav.toLocation())).isFalse()
+
+            // when: the client retries after the upstream recovers
+            val retry = get(url).asBytes()
+
+            // then: the complete artifact is served
+            assertThat(retry.status).isEqualTo(200)
+            assertThat(retry.body).isEqualTo(content)
         } finally {
             upstream.stop()
         }
