@@ -26,6 +26,7 @@ import panda.std.ResultAssertions.assertError
 import panda.std.ResultAssertions.assertOk
 import software.amazon.awssdk.core.ResponseInputStream
 import software.amazon.awssdk.core.exception.SdkClientException
+import software.amazon.awssdk.core.sync.RequestBody
 import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.model.GetObjectRequest
 import software.amazon.awssdk.services.s3.model.GetObjectResponse
@@ -36,6 +37,8 @@ import software.amazon.awssdk.services.s3.model.HeadObjectResponse
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException
+import software.amazon.awssdk.services.s3.model.PutObjectRequest
+import software.amazon.awssdk.services.s3.model.PutObjectResponse
 import software.amazon.awssdk.services.s3.model.S3Exception
 import software.amazon.awssdk.services.s3.model.S3Object
 import java.io.IOException
@@ -48,6 +51,7 @@ internal class S3StorageProviderTest {
     private class FakeS3Client(
         private val onHeadObject: (HeadObjectRequest) -> HeadObjectResponse,
         private val onGetObject: (GetObjectRequest) -> ResponseInputStream<GetObjectResponse> = { throw UnsupportedOperationException() },
+        private val onPutObject: (PutObjectRequest, RequestBody) -> PutObjectResponse = { _, _ -> throw UnsupportedOperationException() },
         private val keys: List<String> = emptyList(),
     ) : S3Client {
 
@@ -59,6 +63,9 @@ internal class S3StorageProviderTest {
 
         override fun getObject(request: GetObjectRequest): ResponseInputStream<GetObjectResponse> =
             onGetObject(request)
+
+        override fun putObject(request: PutObjectRequest, body: RequestBody): PutObjectResponse =
+            onPutObject(request, body)
 
         override fun listObjectsV2(request: ListObjectsV2Request): ListObjectsV2Response =
             ListObjectsV2Response.builder()
@@ -75,6 +82,22 @@ internal class S3StorageProviderTest {
 
     private fun createProvider(client: S3Client): S3StorageProvider =
         S3StorageProvider(failureFacade = failureFacade, s3 = client, bucket = "test")
+
+    @Test
+    fun `should return a server error when S3 rejects a PUT`() {
+        // given: S3 denies writes to the bucket
+        val provider = createProvider(FakeS3Client(
+            onHeadObject = { HeadObjectResponse.builder().build() },
+            onPutObject = { _, _ -> throw S3Exception.builder().statusCode(403).message("Access Denied").build() },
+        ))
+
+        // when: an artifact is uploaded
+        val result = provider.putFile("com/example/lib/1.0.0/lib-1.0.0.jar".toLocation(), "artifact".byteInputStream())
+
+        // then: a server error is returned and the original exception is recorded
+        assertThat(assertError(result).status).isEqualTo(500)
+        assertThat(failureFacade.getRecordedFailures()).anyMatch { it.type == "S3Exception" }
+    }
 
     @Test
     fun `should not report an existing file as missing when HEAD fails for a transient reason`() {

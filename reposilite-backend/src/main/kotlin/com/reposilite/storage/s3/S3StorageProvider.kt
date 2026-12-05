@@ -40,6 +40,7 @@ import panda.std.Result.error
 import panda.std.Result.ok
 import panda.std.asSuccess
 import panda.std.letIf
+import software.amazon.awssdk.core.exception.SdkException
 import software.amazon.awssdk.core.sync.RequestBody
 import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.model.BucketAlreadyExistsException
@@ -129,6 +130,8 @@ class S3StorageProvider(
             builder.contentLength(file.length())
             s3.putObject(builder.build(), RequestBody.fromFile(file))
             ok(Unit)
+        } catch (exception: SdkException) {
+            storageFailure("PUT object", exception)
         } catch (ioException: IOException) {
             failureFacade.throwException("S3 Storage Provider failed with IO Exception", ioException)
             internalServerError("Failed to write $location")
