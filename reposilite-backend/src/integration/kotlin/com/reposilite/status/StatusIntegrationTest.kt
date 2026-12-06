@@ -89,7 +89,8 @@ internal abstract class StatusIntegrationTest : StatusIntegrationSpecification()
         // then: service rejects request
         assertThat(unauthorizedResponse.status).isEqualTo(UNAUTHORIZED.code)
 
-        // given: a valid credentials
+        // given: a snapshot taken after startup and valid credentials
+        useFacade<StatusFacade>().recordStatusSnapshot()
         val (name, secret) = useAuth("name", "secret", listOf(MANAGER))
 
         // when: service is requested with valid credentials
@@ -97,9 +98,13 @@ internal abstract class StatusIntegrationTest : StatusIntegrationSpecification()
             .basicAuth(name, secret)
             .asJacksonObject(Array<StatusSnapshot>::class)
 
-        // then: service should respond with valid instance dto
+        // then: the latest snapshot contains the sampled pools
         assertThat(response.status).isEqualTo(OK.code)
-        assertThat(response.body.getOrNull(0)).isNotNull
+        val pools = requireNotNull(response.body.last().resourcePools)
+        val web = requireNotNull(pools.web)
+        assertThat(web.capacity + web.reserved).isEqualTo(reposilite.localConfiguration.webThreadPool.get())
+        assertThat(pools.io?.capacity).isEqualTo(reposilite.localConfiguration.ioThreadPool.get())
+        assertThat(pools.database?.capacity).isEqualTo(reposilite.databaseConnection.databaseSource.maximumPoolSize)
     }
 
     @Test

@@ -26,7 +26,9 @@ const props = defineProps({
   series: { type: Array, required: true },
   label: { type: String, required: true },
   area: { type: Boolean, default: false },
-  dateOnly: { type: Boolean, default: false }
+  dateOnly: { type: Boolean, default: false },
+  compact: { type: Boolean, default: false },
+  showTimeAxis: { type: Boolean, default: true }
 })
 
 const { theme } = useTheme()
@@ -35,12 +37,16 @@ const colors = ['#a855f7', '#14b8a6', '#f59e0b', '#3b82f6', '#f43f5e', '#84cc16'
 const datasets = computed(() => props.series.map((series, index) => ({
   label: series.name,
   data: series.data.map(point => ({ x: new Date(point.x).getTime(), y: point.y })),
-  borderColor: colors[index % colors.length],
-  backgroundColor: `${colors[index % colors.length]}33`,
+  borderColor: series.color ?? colors[index % colors.length],
+  borderDash: series.dash,
+  backgroundColor: `${series.color ?? colors[index % colors.length]}33`,
   borderWidth: 2,
-  pointRadius: 2,
+  pointRadius: props.compact ? ({ dataIndex }) => {
+    const isolated = series.data[dataIndex - 1]?.y == null && series.data[dataIndex + 1]?.y == null
+    return isolated ? 2 : 0
+  } : 2,
   pointHoverRadius: 5,
-  fill: props.area
+  fill: series.fill ?? props.area
 })))
 const bounds = computed(() => {
   const times = datasets.value.flatMap(dataset => dataset.data.map(point => point.x))
@@ -62,7 +68,7 @@ function options() {
     animation: false,
     interaction: { mode: 'index', axis: 'x', intersect: false },
     plugins: {
-      legend: { position: 'bottom', labels: { color, padding: 20 } },
+      legend: { display: !props.compact, position: 'bottom', labels: { color, padding: 20 } },
       tooltip: {
         callbacks: {
           title: items => items.length ? new Date(items[0].parsed.x).toLocaleString() : ''
@@ -75,16 +81,28 @@ function options() {
         min: range.value?.min ?? bounds.value?.min,
         max: range.value?.max ?? bounds.value?.max,
         grid: { display: false },
+        border: { display: !props.compact },
         ticks: {
           color,
+          display: props.showTimeAxis,
+          ...(props.compact && { count: 5, maxRotation: 0, align: 'inner' }),
           maxTicksLimit: 6,
-          callback: value => new Date(value).toLocaleString(undefined, {
+          callback: value => props.compact ? new Date(value).toLocaleTimeString(undefined, {
+            hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+            ...(bounds.value?.max - bounds.value?.min < 240000 && { second: '2-digit' })
+          }) : new Date(value).toLocaleString(undefined, {
             month: 'short', day: 'numeric',
             ...(!props.dateOnly && { hour: '2-digit', minute: '2-digit', second: '2-digit' })
           })
         }
       },
-      y: { beginAtZero: true, ticks: { color, precision: 0 }, grid: { color: gridColor } }
+      y: {
+        beginAtZero: true,
+        ticks: { color, precision: 0, ...(props.compact && { maxTicksLimit: 3 }) },
+        grid: { color: gridColor, drawTicks: !props.compact },
+        border: { display: !props.compact },
+        ...(props.compact && { afterFit: scale => { scale.width = 40 } })
+      }
     }
   }
 }
@@ -122,7 +140,7 @@ const controls = [
 onMounted(() => {
   chart = new Chart(canvas.value, { type: 'line', data: { datasets: datasets.value }, options: options() })
 })
-watch([datasets, range, () => theme.isDark], () => {
+watch([datasets, range, () => props.showTimeAxis, () => theme.isDark], () => {
   if (chart) {
     chart.data.datasets = datasets.value
     chart.options = options()
@@ -135,6 +153,7 @@ onUnmounted(() => chart?.destroy())
 <template>
   <div>
     <div
+      v-if="!compact"
       class="flex flex-wrap justify-end gap-1 mb-2"
       role="group"
       :aria-label="`${label} controls`"
@@ -163,7 +182,10 @@ onUnmounted(() => chart?.destroy())
         </svg>
       </button>
     </div>
-    <div class="relative h-80 w-full">
+    <div
+      class="relative w-full"
+      :class="compact ? (showTimeAxis ? 'h-24' : 'h-18') : 'h-80'"
+    >
       <p
         v-if="!bounds"
         class="absolute inset-0 flex items-center justify-center text-sm text-gray-500 dark:text-gray-400"

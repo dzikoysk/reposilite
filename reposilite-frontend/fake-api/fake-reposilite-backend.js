@@ -445,12 +445,22 @@ application
           {
             at: new Date().getTime() - (1000 * 60),
             memory: 20,
-            threads: 11
+            threads: 11,
+            resourcePools: {
+              web: { active: 2, capacity: 8, queued: 0, reserved: 4 },
+              io: { active: 4, capacity: 4, queued: 3, reserved: 0 },
+              database: { active: 1, capacity: 1, waiting: 2 }
+            }
           },
           {
             at: new Date().getTime(),
             memory: 10,
-            threads: 5
+            threads: 5,
+            resourcePools: {
+              web: { active: 3, capacity: 8, queued: 0, reserved: 4 },
+              io: { active: 4, capacity: 4, queued: 18, reserved: 0 },
+              database: { active: 1, capacity: 1, waiting: 0 }
+            }
           }
         ])
       },

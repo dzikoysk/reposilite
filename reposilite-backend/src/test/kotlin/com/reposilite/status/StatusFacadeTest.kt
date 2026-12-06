@@ -21,6 +21,7 @@ import com.reposilite.journalist.backend.InMemoryLogger
 import com.reposilite.shared.http.HttpRemoteClientProvider
 import com.reposilite.status.api.InstanceStatusResponse
 import com.reposilite.status.api.ResourcePools
+import com.reposilite.status.api.ThreadPoolStatus
 import com.sun.net.httpserver.HttpServer
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
@@ -91,12 +92,19 @@ internal class StatusFacadeTest {
     }
 
     @Test
-    fun `should keep only the latest status snapshots`() {
-        val statusFacade = createStatusFacade("https://example.com")
+    fun `should keep only the latest status snapshots with their pool samples`() {
+        var queued = 0
+        val statusFacade = createStatusFacade("https://example.com") {
+            ResourcePools(web = ThreadPoolStatus(active = 8, capacity = 8, queued = queued, reserved = 4), io = null, database = null)
+        }
 
-        repeat(20) { statusFacade.recordStatusSnapshot() }
+        repeat(250) {
+            queued++
+            statusFacade.recordStatusSnapshot()
+        }
 
-        assertThat(statusFacade.getLatestStatusSnapshots()).hasSize(12)
+        assertThat(statusFacade.getLatestStatusSnapshots().map { it.resourcePools?.web?.queued })
+            .containsExactlyElementsOf(11..250)
     }
 
     @Test
@@ -119,7 +127,11 @@ internal class StatusFacadeTest {
         }
     }
 
-    private fun createStatusFacade(remoteVersionUrl: String, testEnv: Boolean = false): StatusFacade {
+    private fun createStatusFacade(
+        remoteVersionUrl: String,
+        testEnv: Boolean = false,
+        resourcePools: () -> ResourcePools = { ResourcePools(web = null, io = null, database = null) }
+    ): StatusFacade {
         val failureFacade = FailureFacade(InMemoryLogger())
 
         return StatusFacade(
@@ -128,7 +140,7 @@ internal class StatusFacadeTest {
             remoteVersionUrl = remoteVersionUrl,
             remoteClientProvider = HttpRemoteClientProvider(failureFacade),
             failureFacade = failureFacade,
-            resourcePools = { ResourcePools(web = null, io = null, database = null) }
+            resourcePools = resourcePools
         )
     }
 

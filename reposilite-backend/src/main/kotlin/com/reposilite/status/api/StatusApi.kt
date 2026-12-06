@@ -64,7 +64,8 @@ data class FailuresResponse(
 data class StatusSnapshot(
     val at: Long = LocalDateTime.now().toUTCMillis(),
     val memory: Int,
-    val threads: Int
+    val threads: Int,
+    val resourcePools: ResourcePools? = null
 )
 
 data class HealthResponse(
