@@ -16,6 +16,7 @@
 
 <script setup>
 import { ref, computed, onUnmounted } from "vue"
+import { useTimestamp } from '@vueuse/core'
 import { createErrorToast } from '../../helpers/toast'
 import { useSession } from "../../store/session"
 import FailuresList from "./FailuresList.vue"
@@ -32,6 +33,9 @@ const props = defineProps({
 const { client } = useSession()
 
 const instanceStatus = ref()
+const lastStatusAt = ref(0)
+const now = useTimestamp({ interval: 1000 })
+const statusDelayed = computed(() => now.value - lastStatusAt.value >= 5000)
 const health = ref()
 const failures = ref([])
 const failuresError = ref(false)
@@ -61,6 +65,7 @@ function requestStatus() {
         statusFailed = false
         const failuresChanged = instanceStatus.value?.failuresCount !== instanceStatusData.failuresCount
         instanceStatus.value = instanceStatusData
+        lastStatusAt.value = Date.now()
         if (instanceStatusData.failuresCount > 0 && (failuresChanged || failuresError.value)) {
           return requestFailures()
         } else if (instanceStatusData.failuresCount === 0) {
@@ -141,6 +146,14 @@ const filtered = computed(() => {
             Instance
           </dt>
           <dd
+            v-if="statusDelayed"
+            class="text-yellow-700 dark:text-yellow-400"
+            role="status"
+          >
+            Updates delayed · Last received {{ new Date(lastStatusAt).toLocaleTimeString() }}
+          </dd>
+          <dd
+            v-else
             class="text-lg font-semibold mt-0.5"
             :class="health?.status ? (health.status === 'UP' ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400') : ''"
           >
@@ -153,7 +166,7 @@ const filtered = computed(() => {
           <dt class="text-sm text-gray-500 dark:text-gray-400">
             Uptime
           </dt><dd class="text-lg font-semibold mt-0.5 tabular-nums">
-            {{ prettyUptime(instanceStatus.uptime / 1000) }}
+            {{ statusDelayed ? '—' : prettyUptime(instanceStatus.uptime / 1000) }}
           </dd>
         </div>
       </dl>
@@ -162,7 +175,7 @@ const filtered = computed(() => {
           <dt class="text-sm text-gray-500 dark:text-gray-400">
             Failures
           </dt><dd class="text-lg font-semibold mt-0.5 tabular-nums">
-            {{ instanceStatus.failuresCount }}
+            {{ statusDelayed ? '—' : instanceStatus.failuresCount }}
           </dd>
         </div>
       </dl>
@@ -170,7 +183,7 @@ const filtered = computed(() => {
 
     <StatusSnapshotsChart
       :selected-tab="selectedTab"
-      :instance-status="instanceStatus"
+      :instance-status="statusDelayed ? null : instanceStatus"
     />
 
     <section
@@ -238,4 +251,11 @@ const filtered = computed(() => {
       </div>
     </section>
   </div>
+  <p
+    v-else
+    class="container mx-auto pt-7 px-15 <sm:px-4 text-sm text-gray-500 dark:text-gray-400"
+    role="status"
+  >
+    Waiting for instance status…
+  </p>
 </template>
