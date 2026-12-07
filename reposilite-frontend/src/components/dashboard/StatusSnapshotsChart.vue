@@ -22,7 +22,7 @@ import { createErrorToast } from '../../helpers/toast'
 const TimeSeriesChart = defineAsyncComponent(() => import('./TimeSeriesChart.vue'))
 
 const props = defineProps({
-  instanceStatus: { type: Object, default: null },
+  instanceStatus: { type: Object, required: true },
   selectedTab: {
     type: String,
     required: true
@@ -81,7 +81,7 @@ const poolHistory = computed(() => {
 const lastChart = computed(() => Object.keys(poolHistory.value).at(-1))
 const poolRows = computed(() => pools.map(pool => ({
   ...pool,
-  usage: props.instanceStatus?.resourcePools?.[pool.id],
+  usage: props.instanceStatus.resourcePools?.[pool.id],
   history: poolHistory.value[pool.id]
 })))
 
@@ -121,10 +121,7 @@ onUnmounted(() => {
     >
       JVM heap and threads
     </h2>
-    <div
-      v-if="instanceStatus"
-      class="mt-1 flex flex-wrap items-baseline gap-x-6 text-sm text-gray-500 dark:text-gray-400"
-    >
+    <div class="mt-1 flex flex-wrap items-baseline gap-x-6 text-sm text-gray-500 dark:text-gray-400">
       <span>
         <strong class="text-gray-800 dark:text-gray-100 tabular-nums">{{ instanceStatus.usedMemory.toFixed(0) }} MB</strong>
         of {{ instanceStatus.maxMemory }} MB heap
