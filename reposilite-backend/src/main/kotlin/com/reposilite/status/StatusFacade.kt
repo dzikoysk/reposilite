@@ -30,7 +30,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit.HOURS
 import kotlin.math.roundToInt
 
-private const val MAX_STATUS_SNAPSHOTS = 12
+private const val MAX_STATUS_SNAPSHOTS = 240
 
 class StatusFacade(
     private val testEnv: Boolean,
@@ -55,17 +55,19 @@ class StatusFacade(
         recordStatusSnapshot()
     }
 
+    @Synchronized
     fun recordStatusSnapshot() {
+        val snapshot = StatusSnapshot(
+            memory = getUsedMemory().roundToInt(),
+            threads = getUsedThreads(),
+            resourcePools = resourcePools()
+        )
+
         if (cachedStatusSnapshots.size == MAX_STATUS_SNAPSHOTS) {
             cachedStatusSnapshots.removeFirst()
         }
 
-        cachedStatusSnapshots.addLast(
-            StatusSnapshot(
-                memory = getUsedMemory().roundToInt(),
-                threads = getUsedThreads()
-            )
-        )
+        cachedStatusSnapshots.addLast(snapshot)
     }
 
     fun fetchInstanceStatus(): InstanceStatusResponse =
@@ -113,6 +115,7 @@ class StatusFacade(
                 }
         }
 
+    @Synchronized
     fun getLatestStatusSnapshots(): Array<StatusSnapshot> =
         cachedStatusSnapshots.toTypedArray()
 
