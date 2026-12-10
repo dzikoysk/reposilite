@@ -26,15 +26,12 @@ import com.reposilite.token.infrastructure.InMemoryAccessTokenRepository
 import com.reposilite.token.infrastructure.SqlAccessTokenRepository
 import org.jetbrains.exposed.v1.jdbc.Database
 
-class AccessTokenComponents internal constructor(
+class AccessTokenComponents(
     private val journalist: Journalist,
-    private val extensions: Extensions,
     private val database: Database?,
-    private val runMigrations: Array<String> = emptyArray()
+    private val runMigrations: Array<String> = emptyArray(),
+    private val extensions: Extensions = Extensions(journalist)
 ) : PluginComponents {
-
-    constructor(journalist: Journalist, database: Database?, runMigrations: Array<String> = emptyArray()) :
-        this(journalist, Extensions(journalist), database, runMigrations)
 
     private fun temporaryRepository(): AccessTokenRepository =
         InMemoryAccessTokenRepository()

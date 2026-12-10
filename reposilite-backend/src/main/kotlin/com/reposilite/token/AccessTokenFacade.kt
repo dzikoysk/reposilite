@@ -45,12 +45,12 @@ import panda.std.letIf
 import java.nio.file.Path
 import java.time.LocalDate
 
-class AccessTokenFacade @JvmOverloads internal constructor(
+class AccessTokenFacade internal constructor(
     private val journalist: Journalist,
     private val temporaryRepository: AccessTokenRepository,
     private val persistentRepository: AccessTokenRepository,
     private val exportService: ExportService,
-    private val pluginExtensions: Extensions = Extensions(journalist)
+    private val pluginExtensions: Extensions
 ) : Facade, Journalist {
 
     internal val lifecycleEvents = Extensions(journalist)

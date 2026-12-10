@@ -48,24 +48,14 @@ private data class FailedAttempt(
     val firstFailureMillis: Long
 )
 
-class AuthenticationFacade internal constructor(
+class AuthenticationFacade(
     private val journalist: Journalist,
     private val authenticators: SortedSet<Authenticator>,
     private val accessTokenFacade: AccessTokenFacade,
-    private val bruteForceProtectionSettings: Reference<BruteForceProtectionSettings>,
-    private val clock: Clock,
-    private val ticker: Ticker
+    private val bruteForceProtectionSettings: Reference<BruteForceProtectionSettings> = Reference.reference(BruteForceProtectionSettings()),
+    private val clock: Clock = Clock.systemUTC(),
+    private val ticker: Ticker = Ticker.systemTicker()
 ) : Journalist, Facade {
-
-    constructor(
-        journalist: Journalist,
-        authenticators: SortedSet<Authenticator>,
-        accessTokenFacade: AccessTokenFacade,
-        bruteForceProtectionSettings: Reference<BruteForceProtectionSettings> = Reference.reference(BruteForceProtectionSettings())
-    ) : this(
-        journalist, authenticators, accessTokenFacade, bruteForceProtectionSettings,
-        Clock.systemUTC(), Ticker.systemTicker()
-    )
 
     @Volatile
     private var authenticationCache = createAuthenticationCache()
