@@ -67,6 +67,17 @@ class Extensions(private val journalist: Journalist) : Journalist {
         return event
     }
 
+    internal fun emitEventSafely(event: Event) {
+        events[event.javaClass]?.forEach { listener ->
+            try {
+                listener.onCall(event)
+            } catch (exception: Exception) {
+                logger.error("Listener failed to handle ${event.javaClass.simpleName}")
+                logger.exception(exception)
+            }
+        }
+    }
+
     inline fun <reified F : Facade> facade(): F =
         facade(F::class.java)
 

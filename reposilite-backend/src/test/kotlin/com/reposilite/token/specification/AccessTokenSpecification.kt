@@ -19,13 +19,13 @@ package com.reposilite.token.specification
 import com.reposilite.journalist.backend.AggregatedLogger
 import com.reposilite.journalist.backend.InMemoryLogger
 import com.reposilite.journalist.backend.PrintStreamLogger
+import com.reposilite.plugin.Extensions
 import com.reposilite.token.AccessTokenFacade
 import com.reposilite.token.AccessTokenType.TEMPORARY
-import com.reposilite.token.ExportService
 import com.reposilite.token.api.AccessTokenDto
 import com.reposilite.token.api.CreateAccessTokenRequest
 import com.reposilite.token.api.CreateAccessTokenResponse
-import com.reposilite.token.infrastructure.InMemoryAccessTokenRepository
+import com.reposilite.token.application.AccessTokenComponents
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 
@@ -35,7 +35,13 @@ internal abstract class AccessTokenSpecification {
 
     @TempDir
     lateinit var workingDirectory: Path
-    var accessTokenFacade: AccessTokenFacade = AccessTokenFacade(logger, InMemoryAccessTokenRepository(), InMemoryAccessTokenRepository(), ExportService())
+
+    protected val tokenExtensions = Extensions(logger)
+    var accessTokenFacade: AccessTokenFacade = AccessTokenComponents(
+        journalist = logger,
+        extensions = tokenExtensions,
+        database = null
+    ).accessTokenFacade()
 
     fun createToken(name: String): CreateAccessTokenResponse =
         accessTokenFacade.createAccessToken(CreateAccessTokenRequest(TEMPORARY, name))

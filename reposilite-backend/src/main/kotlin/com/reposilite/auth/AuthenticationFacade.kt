@@ -18,6 +18,8 @@ package com.reposilite.auth
 
 import com.github.benmanes.caffeine.cache.Cache
 import com.github.benmanes.caffeine.cache.Caffeine
+import com.github.benmanes.caffeine.cache.Expiry
+import com.github.benmanes.caffeine.cache.Ticker
 import com.reposilite.auth.api.Credentials
 import com.reposilite.auth.api.SessionDetails
 import com.reposilite.auth.application.BruteForceProtectionSettings
@@ -30,12 +32,16 @@ import com.reposilite.shared.unauthorizedError
 import com.reposilite.token.AccessTokenFacade
 import com.reposilite.token.AccessTokenIdentifier
 import com.reposilite.token.api.AccessTokenDto
+import com.reposilite.token.api.AccessTokenLifecycleEvent
 import panda.std.Result
 import panda.std.asSuccess
 import panda.std.reactive.Reference
+import java.time.Clock
+import java.time.Duration
 import java.util.SortedSet
 import java.util.concurrent.TimeUnit.HOURS
-import java.util.concurrent.TimeUnit.MINUTES
+
+private val MAX_CREDENTIAL_AGE = Duration.ofMinutes(10)
 
 private data class FailedAttempt(
     val count: Int,
@@ -46,19 +52,24 @@ class AuthenticationFacade(
     private val journalist: Journalist,
     private val authenticators: SortedSet<Authenticator>,
     private val accessTokenFacade: AccessTokenFacade,
-    private val bruteForceProtectionSettings: Reference<BruteForceProtectionSettings> = Reference.reference(BruteForceProtectionSettings())
+    private val bruteForceProtectionSettings: Reference<BruteForceProtectionSettings> = Reference.reference(BruteForceProtectionSettings()),
+    private val clock: Clock = Clock.systemUTC(),
+    private val ticker: Ticker = Ticker.systemTicker()
 ) : Journalist, Facade {
 
-    private val authenticationCache: Cache<Credentials, AccessTokenDto> =
-        Caffeine
-            .newBuilder()
-            .maximumSize(16)
-            .expireAfterAccess(1, MINUTES)
-            .build()
+    @Volatile
+    private var authenticationCache = createAuthenticationCache()
+
+    init {
+        accessTokenFacade.lifecycleEvents.registerEvent<AccessTokenLifecycleEvent> {
+            authenticationCache = createAuthenticationCache()
+        }
+    }
 
     private val failedAttempts: Cache<String, FailedAttempt> by lazy {
         Caffeine
             .newBuilder()
+            .ticker(ticker)
             .expireAfterWrite(1, HOURS)
             .build()
     }
@@ -72,9 +83,11 @@ class AuthenticationFacade(
             return unauthorizedError("Invalid authorization credentials")
         }
 
+        val cache = authenticationCache
         val result =
-            authenticationCache
+            cache
                 .getIfPresent(credentials)
+                ?.takeUnless { it.isExpired(clock.instant()) }
                 ?.asSuccess()
                 ?: authenticators
                     .asSequence()
@@ -85,12 +98,22 @@ class AuthenticationFacade(
                             .onError { logger.debug("${credentials.name}@${credentials.ip} failed to authenticate with ${authenticator.realm()} realm due to $it") }
                     }
                     .firstOrNull { it.isOk }
-                    ?.peek { authenticationCache.put(credentials, it) }
+                    ?.peek { cache.put(credentials, it) }
                 ?: unauthorizedError("Invalid authorization credentials")
 
         trackBruteForceAttempt(ip = credentials.ip, success = result.isOk)
         return result
     }
+
+    private fun createAuthenticationCache(): Cache<Credentials, AccessTokenDto> =
+        Caffeine.newBuilder()
+            .maximumSize(16)
+            .ticker(ticker)
+            .expireAfter(Expiry.writing<Credentials, AccessTokenDto> { _, token ->
+                val remaining = token.expiresAt?.let { Duration.between(clock.instant(), it) }
+                remaining?.coerceIn(Duration.ZERO, MAX_CREDENTIAL_AGE) ?: MAX_CREDENTIAL_AGE
+            })
+            .build()
 
     private fun isBruteForceBlocked(ip: String): Boolean {
         if (bruteForceProtectionSettings.map { !it.enabled }) {
@@ -104,7 +127,7 @@ class AuthenticationFacade(
         }
 
         val banDuration = bruteForceProtectionSettings.map { it.banDurationSeconds } * 1000
-        val trackedDuration = System.currentTimeMillis() - attempt.firstFailureMillis
+        val trackedDuration = clock.millis() - attempt.firstFailureMillis
 
         if (trackedDuration < banDuration) {
             return true // Host is still blocked
@@ -128,7 +151,7 @@ class AuthenticationFacade(
         val updated =
             FailedAttempt(
                 count = (current?.count ?: 0) + 1,
-                firstFailureMillis = current?.firstFailureMillis ?: System.currentTimeMillis()
+                firstFailureMillis = current?.firstFailureMillis ?: clock.millis()
             )
         failedAttempts.put(ip, updated)
 
