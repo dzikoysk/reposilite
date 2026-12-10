@@ -175,8 +175,7 @@ class AccessTokenFacade internal constructor(
             ?: false
 
     fun addPermission(identifier: AccessTokenIdentifier, permission: AccessTokenPermission): AccessTokenPermission =
-        identifier.type.getRepository().addPermission(identifier, permission)
-            .also { notifyTokenChange(identifier, UPDATED) }
+        modifyToken(identifier) { addPermission(identifier, permission) }
 
     fun hasPermission(identifier: AccessTokenIdentifier, permission: AccessTokenPermission): Boolean =
         identifier.type.getRepository().findAccessTokenPermissionsById(identifier).contains(permission)
@@ -199,23 +198,19 @@ class AccessTokenFacade internal constructor(
             .any { it.path.startsWith(pathFragment, ignoreCase = true) || pathFragment.startsWith(it.path) }
 
     fun deletePermission(identifier: AccessTokenIdentifier, permission: AccessTokenPermission) =
-        identifier.type.getRepository().deletePermission(identifier, permission)
-            .also { notifyTokenChange(identifier, UPDATED) }
+        modifyToken(identifier) { deletePermission(identifier, permission) }
 
     fun getPermissions(identifier: AccessTokenIdentifier): Set<AccessTokenPermission> =
         identifier.type.getRepository().findAccessTokenPermissionsById(identifier)
 
     fun addRoute(identifier: AccessTokenIdentifier, route: Route): Route =
-        identifier.type.getRepository().addRoute(identifier, route)
-            .also { notifyTokenChange(identifier, UPDATED) }
+        modifyToken(identifier) { addRoute(identifier, route) }
 
     fun deleteRoute(identifier: AccessTokenIdentifier, route: Route) =
-        identifier.type.getRepository().deleteRoute(identifier, route)
-            .also { notifyTokenChange(identifier, UPDATED) }
+        modifyToken(identifier) { deleteRoute(identifier, route) }
 
     fun deleteRoutesByPath(identifier: AccessTokenIdentifier, path: String) =
-        identifier.type.getRepository().deleteRoutesByPath(identifier, path)
-            .also { notifyTokenChange(identifier, UPDATED) }
+        modifyToken(identifier) { deleteRoutesByPath(identifier, path) }
 
     fun getRoutes(id: AccessTokenIdentifier): Set<Route> =
         id.type.getRepository().findAccessTokenRoutesById(id)
@@ -227,14 +222,11 @@ class AccessTokenFacade internal constructor(
                 createdAt = updatedToken.createdAt,
                 description = updatedToken.description
             )
-            ?.let { it.identifier.type.getRepository().saveAccessToken(it) }
-            ?.toDto()
-            ?.also { notifyTokenChange(it.identifier, UPDATED) }
+            ?.let { token -> modifyToken(token.identifier) { saveAccessToken(token).toDto() } }
 
     fun deleteToken(id: AccessTokenIdentifier): Result<Unit, ErrorResponse> =
         getRawAccessTokenById(id)
-            ?.let { it.identifier.type.getRepository().deleteAccessToken(it.identifier) }
-            ?.also { notifyTokenChange(id, REMOVED) }
+            ?.let { modifyToken(id, REMOVED) { deleteAccessToken(id) } }
             ?.asSuccess()
             ?: notFoundError("Token not found")
 
@@ -244,8 +236,7 @@ class AccessTokenFacade internal constructor(
 
         return getRawAccessTokenById(accessTokenDto.identifier)
             ?.copy(encryptedSecret = encodedSecret)
-            ?.let { it.identifier.type.getRepository().saveAccessToken(it) }
-            ?.also { notifyTokenChange(it.identifier, UPDATED) }
+            ?.let { token -> modifyToken(token.identifier) { saveAccessToken(token) } }
             ?.let { rawSecret.asSuccess() }
             ?: return notFoundError("Token not found")
     }
@@ -273,6 +264,13 @@ class AccessTokenFacade internal constructor(
 
     fun count(): Long =
         temporaryRepository.countAccessTokens() + persistentRepository.countAccessTokens()
+
+    private inline fun <T> modifyToken(
+        identifier: AccessTokenIdentifier,
+        kind: Kind = UPDATED,
+        block: AccessTokenRepository.() -> T
+    ): T =
+        identifier.type.getRepository().block().also { notifyTokenChange(identifier, kind) }
 
     private fun notifyTokenChange(identifier: AccessTokenIdentifier, kind: Kind) {
         val event = lifecycleEvents.emitEvent(AccessTokenLifecycleEvent(identifier, kind))
