@@ -29,6 +29,9 @@ data class AccessTokenDto(
 ) {
 
     fun isExpired(): Boolean =
-        expiresAt != null && Instant.now().isAfter(expiresAt)
+        isExpired(Instant.now())
+
+    internal fun isExpired(at: Instant): Boolean =
+        expiresAt != null && at.isAfter(expiresAt)
 
 }

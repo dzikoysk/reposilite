@@ -23,10 +23,11 @@ import com.reposilite.shared.unauthorized
 import com.reposilite.token.AccessTokenType
 import com.reposilite.token.api.CreateAccessTokenRequest
 import com.reposilite.token.api.UpdateAccessTokenRequest
-import kotlinx.coroutines.runBlocking
-import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import panda.std.ResultAssertions.assertError
 import panda.std.ResultAssertions.assertOk
 import java.time.Clock
@@ -37,7 +38,7 @@ import java.time.ZoneOffset
 internal class AuthenticationFacadeTest : AuthenticationSpecification() {
 
     @Test
-    fun `should reject authentication request with invalid credentials`() = runBlocking {
+    fun `should reject authentication request with invalid credentials`() {
         // given: an existing token with unknown secret
         val name = "name"
         createToken(name)
@@ -50,7 +51,7 @@ internal class AuthenticationFacadeTest : AuthenticationSpecification() {
     }
 
     @Test
-    fun `should authenticate by valid credentials`() = runBlocking {
+    fun `should authenticate by valid credentials`() {
         // given: a credentials to the existing token
         val name = "name"
         val secret = "secret"
@@ -64,7 +65,7 @@ internal class AuthenticationFacadeTest : AuthenticationSpecification() {
     }
 
     @Test
-    fun `should reject authentication with an expired token`() = runBlocking {
+    fun `should reject authentication with an expired token`() {
         // given: a token that has already expired
         val name = "expired"
         val secret = "secret"
@@ -84,75 +85,106 @@ internal class AuthenticationFacadeTest : AuthenticationSpecification() {
         assertError(unauthorized("Invalid authorization credentials"), response)
     }
 
-    @Test
-    fun `should discard cached credentials on secret rotation and removal`() {
-        val token = createToken("releases", "original")
-        val original = Credentials("host", token.name, "original")
-        val rotated = original.copy(secret = "rotated")
-        assertOk(authenticationFacade.authenticateByCredentials(original))
+    @Nested
+    inner class CachedCredentials {
 
-        assertOk(accessTokenFacade.regenerateAccessToken(token, rotated.secret))
-        assertError(authenticationFacade.authenticateByCredentials(original))
-        assertOk(authenticationFacade.authenticateByCredentials(rotated))
+        private val credentials = Credentials("host", "releases", "secret")
 
-        assertOk(accessTokenFacade.deleteToken(token.identifier))
-        assertError(authenticationFacade.authenticateByCredentials(rotated))
+        @Test
+        fun `should discard credentials on rotation and removal`() {
+            // given: the original credentials are cached
+            val token = createToken(credentials.name, credentials.secret)
+            assertOk(authenticationFacade.authenticateByCredentials(credentials))
+
+            // when: the secret is rotated
+            val rotated = credentials.copy(secret = "rotated")
+            assertOk(accessTokenFacade.regenerateAccessToken(token, rotated.secret))
+
+            // then: only the new credentials authenticate
+            assertError(authenticationFacade.authenticateByCredentials(credentials))
+            assertOk(authenticationFacade.authenticateByCredentials(rotated))
+
+            // when: the token is removed
+            assertOk(accessTokenFacade.deleteToken(token.identifier))
+
+            // then: the cached replacement credentials are rejected too
+            assertError(authenticationFacade.authenticateByCredentials(rotated))
+        }
+
+        @Test
+        fun `should apply a shortened token expiry`() {
+            // given: credentials for a token without an expiry are cached
+            val token = createToken(credentials.name, credentials.secret)
+            assertOk(authenticationFacade.authenticateByCredentials(credentials))
+
+            // when: the token expiry is moved into the past
+            val update = UpdateAccessTokenRequest(expiresAt = Instant.EPOCH, updateExpiresAt = true)
+            assertOk(accessTokenFacade.updateAccessToken(token.name, update))
+
+            // then: the next request is rejected
+            assertError(authenticationFacade.authenticateByCredentials(credentials))
+        }
+
+        @Test
+        fun `should discard a verification that overlaps token rotation`() {
+            // given: the secret changes after verification and before the result is cached
+            createToken(credentials.name, credentials.secret)
+            val basic = BasicAuthenticator(accessTokenFacade)
+            authenticationFacade.registerAuthenticator(object : Authenticator by basic {
+                override fun priority(): Double =
+                    basic.priority() + 1
+
+                override fun authenticate(credentials: Credentials) =
+                    basic.authenticate(credentials).peek { accessTokenFacade.regenerateAccessToken(it, "rotated") }
+            })
+
+            // when: the in-flight verification completes successfully
+            assertOk(authenticationFacade.authenticateByCredentials(credentials))
+
+            // then: the next request with the old secret is rejected
+            assertError(authenticationFacade.authenticateByCredentials(credentials))
+        }
+
+        @ParameterizedTest
+        @CsvSource("2, 2", "30, 10", ", 10")
+        fun `should cache credentials until token expiry or ten minutes after writing`(expiresInMinutes: Long?, cachedMinutes: Long) {
+            // given: valid credentials are cached and the authenticator is then disconnected
+            val clock = Clock.fixed(Instant.now(), ZoneOffset.UTC)
+            var elapsed = Duration.ZERO
+            val authenticators = sortedSetOf<Authenticator>(Authenticator.priorityComparator, BasicAuthenticator(accessTokenFacade))
+            val facade = AuthenticationFacade(
+                journalist = logger,
+                authenticators = authenticators,
+                accessTokenFacade = accessTokenFacade,
+                bruteForceProtectionSettings = bruteForceProtectionSettings,
+                clock = clock,
+                ticker = { elapsed.toNanos() }
+            )
+            val token = accessTokenFacade.createAccessToken(
+                CreateAccessTokenRequest(
+                    type = AccessTokenType.TEMPORARY,
+                    name = credentials.name,
+                    secret = credentials.secret,
+                    expiresAt = expiresInMinutes?.let { clock.instant().plus(Duration.ofMinutes(it)) }
+                )
+            ).accessToken
+            assertOk(token, facade.authenticateByCredentials(credentials))
+            authenticators.clear()
+
+            // when: credentials are used just before and again at the deadline
+            elapsed = Duration.ofMinutes(cachedMinutes).minusNanos(1)
+            val beforeExpiry = facade.authenticateByCredentials(credentials)
+            elapsed = Duration.ofMinutes(cachedMinutes)
+            val atExpiry = facade.authenticateByCredentials(credentials)
+
+            // then: the cache hit does not extend the deadline
+            assertOk(token, beforeExpiry)
+            assertError(atExpiry)
+        }
     }
 
     @Test
-    fun `should apply a shortened expiry to cached credentials`() {
-        val token = createToken("releases", "secret")
-        val credentials = Credentials("host", token.name, "secret")
-        assertOk(authenticationFacade.authenticateByCredentials(credentials))
-
-        assertOk(accessTokenFacade.updateAccessToken(token.name, UpdateAccessTokenRequest(
-            expiresAt = Instant.EPOCH,
-            updateExpiresAt = true
-        )))
-
-        assertError(authenticationFacade.authenticateByCredentials(credentials))
-    }
-
-    @Test
-    fun `should not cache a verification that overlaps a token update`() {
-        val token = createToken("releases", "secret")
-        val credentials = Credentials("host", token.name, "secret")
-        val basic = BasicAuthenticator(accessTokenFacade)
-        authenticationFacade.registerAuthenticator(object : Authenticator by basic {
-            override fun priority(): Double =
-                basic.priority() + 1
-
-            override fun authenticate(credentials: Credentials) =
-                basic.authenticate(credentials).peek { accessTokenFacade.regenerateAccessToken(it, "rotated") }
-        })
-
-        assertOk(authenticationFacade.authenticateByCredentials(credentials))
-        assertError(authenticationFacade.authenticateByCredentials(credentials))
-    }
-
-    @Test
-    fun `should expire cached credentials at token expiry or ten minutes after writing`() {
-        val clock = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC)
-        var elapsed = Duration.ZERO
-        val cache = createAuthenticationCache(clock) { elapsed.toNanos() }
-        val token = createToken("releases", "secret")
-        val credentials = Credentials("host", token.name, "secret")
-        val expiring = credentials.copy(name = "expiring")
-        cache.put(credentials, token)
-        cache.put(expiring, token.copy(name = expiring.name, expiresAt = clock.instant().plusSeconds(120)))
-
-        elapsed = Duration.ofMinutes(1)
-        assertThat(cache.getIfPresent(expiring)).isNotNull()
-        elapsed = Duration.ofMinutes(2)
-        assertThat(cache.getIfPresent(expiring)).isNull()
-        elapsed = Duration.ofMinutes(9)
-        assertThat(cache.getIfPresent(credentials)).isEqualTo(token)
-        elapsed = Duration.ofMinutes(10)
-        assertThat(cache.getIfPresent(credentials)).isNull()
-    }
-
-    @Test
-    fun `should block IP after exceeding max failed attempts`() = runBlocking {
+    fun `should block IP after exceeding max failed attempts`() {
         // given: brute force protection is enabled with max 3 attempts
         bruteForceProtectionSettings.update(BruteForceProtectionSettings(enabled = true, maxAttempts = 3, banDurationSeconds = 300))
         val name = "name"
@@ -170,7 +202,7 @@ internal class AuthenticationFacadeTest : AuthenticationSpecification() {
     }
 
     @Test
-    fun `should allow different IPs when one is blocked`() = runBlocking {
+    fun `should allow different IPs when one is blocked`() {
         // given: brute force protection is enabled and one IP is blocked
         bruteForceProtectionSettings.update(BruteForceProtectionSettings(enabled = true, maxAttempts = 3, banDurationSeconds = 300))
         val name = "name"
@@ -189,7 +221,7 @@ internal class AuthenticationFacadeTest : AuthenticationSpecification() {
     }
 
     @Test
-    fun `should not block when brute force protection is disabled`() = runBlocking {
+    fun `should not block when brute force protection is disabled`() {
         // given: brute force protection is disabled (default)
         bruteForceProtectionSettings.update(BruteForceProtectionSettings(enabled = false, maxAttempts = 3, banDurationSeconds = 300))
         val name = "name"
@@ -207,7 +239,7 @@ internal class AuthenticationFacadeTest : AuthenticationSpecification() {
     }
 
     @Test
-    fun `should clear counter on successful authentication`() = runBlocking {
+    fun `should clear counter on successful authentication`() {
         // given: brute force protection is enabled and some failed attempts exist
         bruteForceProtectionSettings.update(BruteForceProtectionSettings(enabled = true, maxAttempts = 3, banDurationSeconds = 300))
         val name = "name"

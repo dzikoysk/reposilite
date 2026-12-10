@@ -23,8 +23,15 @@ import com.reposilite.token.AccessTokenIdentifier
  * Reports token creation, updates and explicit removal. Updates include secret and grant writes,
  * even when a write keeps the same value. Reaching the expiry timestamp does not emit an event.
  */
-data class AccessTokenLifecycleEvent(val identifier: AccessTokenIdentifier, val kind: Kind) : Event {
+data class AccessTokenLifecycleEvent(
+    val identifier: AccessTokenIdentifier,
+    val kind: Kind
+) : Event {
 
-    enum class Kind { CREATED, UPDATED, REMOVED }
+    enum class Kind {
+        CREATED,
+        UPDATED,
+        REMOVED
+    }
 
 }

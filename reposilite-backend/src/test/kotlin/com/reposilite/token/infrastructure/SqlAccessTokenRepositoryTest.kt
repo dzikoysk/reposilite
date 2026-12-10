@@ -93,10 +93,13 @@ internal class SqlAccessTokenRepositoryTest {
     fun `renaming a token preserves its identifier`(databaseConfiguration: String) {
         DatabaseConnectionFactory.createConnection(workingDirectory, databaseConfiguration, 1).use {
             val repository = SqlAccessTokenRepository(it.database, journalist, emptyArray())
+            // given: a persistent token
             val token = repository.saveAccessToken(AccessToken(name = "original"))
 
+            // when: the token is saved under a new name
             val renamed = repository.saveAccessToken(token.copy(name = "renamed"))
 
+            // then: the new name resolves to the same token
             assertThat(renamed.identifier).isEqualTo(token.identifier)
             assertThat(repository.findAccessTokenByName("original")).isNull()
             assertThat(repository.findAccessTokenByName("renamed")).isEqualTo(renamed)

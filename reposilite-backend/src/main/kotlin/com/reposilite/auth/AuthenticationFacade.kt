@@ -41,17 +41,31 @@ import java.time.Duration
 import java.util.SortedSet
 import java.util.concurrent.TimeUnit.HOURS
 
+private val MAX_CREDENTIAL_AGE = Duration.ofMinutes(10)
+
 private data class FailedAttempt(
     val count: Int,
     val firstFailureMillis: Long
 )
 
-class AuthenticationFacade(
+class AuthenticationFacade internal constructor(
     private val journalist: Journalist,
     private val authenticators: SortedSet<Authenticator>,
     private val accessTokenFacade: AccessTokenFacade,
-    private val bruteForceProtectionSettings: Reference<BruteForceProtectionSettings> = Reference.reference(BruteForceProtectionSettings())
+    private val bruteForceProtectionSettings: Reference<BruteForceProtectionSettings>,
+    private val clock: Clock,
+    private val ticker: Ticker
 ) : Journalist, Facade {
+
+    constructor(
+        journalist: Journalist,
+        authenticators: SortedSet<Authenticator>,
+        accessTokenFacade: AccessTokenFacade,
+        bruteForceProtectionSettings: Reference<BruteForceProtectionSettings> = Reference.reference(BruteForceProtectionSettings())
+    ) : this(
+        journalist, authenticators, accessTokenFacade, bruteForceProtectionSettings,
+        Clock.systemUTC(), Ticker.systemTicker()
+    )
 
     @Volatile
     private var authenticationCache = createAuthenticationCache()
@@ -65,6 +79,7 @@ class AuthenticationFacade(
     private val failedAttempts: Cache<String, FailedAttempt> by lazy {
         Caffeine
             .newBuilder()
+            .ticker(ticker)
             .expireAfterWrite(1, HOURS)
             .build()
     }
@@ -78,12 +93,11 @@ class AuthenticationFacade(
             return unauthorizedError("Invalid authorization credentials")
         }
 
-        // A verification already in progress may only populate the cache it started with.
         val cache = authenticationCache
         val result =
             cache
                 .getIfPresent(credentials)
-                ?.takeUnless(AccessTokenDto::isExpired)
+                ?.takeUnless { it.isExpired(clock.instant()) }
                 ?.asSuccess()
                 ?: authenticators
                     .asSequence()
@@ -101,6 +115,16 @@ class AuthenticationFacade(
         return result
     }
 
+    private fun createAuthenticationCache(): Cache<Credentials, AccessTokenDto> =
+        Caffeine.newBuilder()
+            .maximumSize(16)
+            .ticker(ticker)
+            .expireAfter(Expiry.writing<Credentials, AccessTokenDto> { _, token ->
+                val remaining = token.expiresAt?.let { Duration.between(clock.instant(), it) }
+                remaining?.coerceIn(Duration.ZERO, MAX_CREDENTIAL_AGE) ?: MAX_CREDENTIAL_AGE
+            })
+            .build()
+
     private fun isBruteForceBlocked(ip: String): Boolean {
         if (bruteForceProtectionSettings.map { !it.enabled }) {
             return false
@@ -113,7 +137,7 @@ class AuthenticationFacade(
         }
 
         val banDuration = bruteForceProtectionSettings.map { it.banDurationSeconds } * 1000
-        val trackedDuration = System.currentTimeMillis() - attempt.firstFailureMillis
+        val trackedDuration = clock.millis() - attempt.firstFailureMillis
 
         if (trackedDuration < banDuration) {
             return true // Host is still blocked
@@ -137,7 +161,7 @@ class AuthenticationFacade(
         val updated =
             FailedAttempt(
                 count = (current?.count ?: 0) + 1,
-                firstFailureMillis = current?.firstFailureMillis ?: System.currentTimeMillis()
+                firstFailureMillis = current?.firstFailureMillis ?: clock.millis()
             )
         failedAttempts.put(ip, updated)
 
@@ -161,15 +185,4 @@ class AuthenticationFacade(
     override fun getLogger(): Logger =
         journalist.logger
 
-}
-
-internal fun createAuthenticationCache(clock: Clock = Clock.systemUTC(), ticker: Ticker = Ticker.systemTicker()): Cache<Credentials, AccessTokenDto> {
-    val maxAge = Duration.ofMinutes(10)
-    return Caffeine.newBuilder()
-        .maximumSize(16)
-        .ticker(ticker)
-        .expireAfter(Expiry.writing<Credentials, AccessTokenDto> { _, token ->
-            token.expiresAt?.let { Duration.between(clock.instant(), it).coerceIn(Duration.ZERO, maxAge) } ?: maxAge
-        })
-        .build()
 }

@@ -17,6 +17,7 @@
 package com.reposilite.token.application
 
 import com.reposilite.journalist.Journalist
+import com.reposilite.plugin.Extensions
 import com.reposilite.plugin.api.PluginComponents
 import com.reposilite.token.AccessTokenFacade
 import com.reposilite.token.AccessTokenRepository
@@ -25,11 +26,15 @@ import com.reposilite.token.infrastructure.InMemoryAccessTokenRepository
 import com.reposilite.token.infrastructure.SqlAccessTokenRepository
 import org.jetbrains.exposed.v1.jdbc.Database
 
-class AccessTokenComponents(
+class AccessTokenComponents internal constructor(
     private val journalist: Journalist,
+    private val extensions: Extensions,
     private val database: Database?,
     private val runMigrations: Array<String> = emptyArray()
 ) : PluginComponents {
+
+    constructor(journalist: Journalist, database: Database?, runMigrations: Array<String> = emptyArray()) :
+        this(journalist, Extensions(journalist), database, runMigrations)
 
     private fun temporaryRepository(): AccessTokenRepository =
         InMemoryAccessTokenRepository()
@@ -52,7 +57,8 @@ class AccessTokenComponents(
             journalist = journalist,
             temporaryRepository = temporaryRepository,
             persistentRepository = persistentRepository,
-            exportService = exportService
+            exportService = exportService,
+            pluginExtensions = extensions
         )
 
 }

@@ -16,7 +16,6 @@
 
 package com.reposilite.token
 
-import com.reposilite.plugin.Extensions
 import com.reposilite.token.api.AccessTokenDto
 import com.reposilite.token.api.AccessTokenLifecycleEvent
 import com.reposilite.token.api.AccessTokenLifecycleEvent.Kind.CREATED
@@ -26,7 +25,9 @@ import com.reposilite.token.api.CreateAccessTokenRequest
 import com.reposilite.token.api.UpdateAccessTokenRequest
 import com.reposilite.token.specification.AccessTokenSpecification
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import panda.std.ResultAssertions.assertError
 import panda.std.ResultAssertions.assertOk
 import java.time.Instant
 import java.time.LocalDate
@@ -338,45 +339,52 @@ internal class AccessTokenFacadeTest : AccessTokenSpecification() {
         assertThat(accessTokenFacade.getPermissions(updatedToken.identifier)).isEmpty()
     }
 
-    @Test
-    fun `should publish token lifecycle events with the affected identifier`() {
-        val events = mutableListOf<AccessTokenLifecycleEvent>()
-        accessTokenFacade.pluginExtensions = Extensions(logger).apply {
-            registerEvent<AccessTokenLifecycleEvent> { events.add(it) }
+    @Nested
+    inner class LifecycleEvents {
+
+        private val events = mutableListOf<AccessTokenLifecycleEvent>()
+
+        @Test
+        fun `should publish creation, updates and removal of the same token`() {
+            // given: a listener recording token changes
+            tokenExtensions.registerEvent<AccessTokenLifecycleEvent> { events.add(it) }
+
+            // when: a token is created, granted permissions, replaced, rotated and removed
+            val token = createToken("releases").accessToken
+            accessTokenFacade.addPermission(token.identifier, AccessTokenPermission.MANAGER)
+            createToken(token.name)
+            assertOk(accessTokenFacade.regenerateAccessToken(token, "replacement"))
+            assertOk(accessTokenFacade.deleteToken(token.identifier))
+            assertError(accessTokenFacade.deleteToken(token.identifier))
+
+            // then: all changes carry the same identifier and removal is reported once
+            assertThat(events).containsExactly(
+                AccessTokenLifecycleEvent(token.identifier, CREATED),
+                AccessTokenLifecycleEvent(token.identifier, UPDATED),
+                AccessTokenLifecycleEvent(token.identifier, UPDATED),
+                AccessTokenLifecycleEvent(token.identifier, UPDATED),
+                AccessTokenLifecycleEvent(token.identifier, REMOVED)
+            )
         }
 
-        val token = createToken("releases").accessToken
-        accessTokenFacade.addPermission(token.identifier, AccessTokenPermission.MANAGER)
-        createToken(token.name)
-        assertOk(accessTokenFacade.regenerateAccessToken(token, "replacement"))
-        assertOk(accessTokenFacade.deleteToken(token.identifier))
-        accessTokenFacade.deleteToken(token.identifier)
+        @Test
+        fun `should notify remaining listeners when a listener fails`() {
+            // given: a failing listener followed by a recording listener
+            val token = createToken("releases").accessToken
+            tokenExtensions.registerEvent<AccessTokenLifecycleEvent> { error("listener failed") }
+            tokenExtensions.registerEvent<AccessTokenLifecycleEvent> { events.add(it) }
 
-        assertThat(events).containsExactly(
-            AccessTokenLifecycleEvent(token.identifier, CREATED),
-            AccessTokenLifecycleEvent(token.identifier, UPDATED),
-            AccessTokenLifecycleEvent(token.identifier, UPDATED),
-            AccessTokenLifecycleEvent(token.identifier, UPDATED),
-            AccessTokenLifecycleEvent(token.identifier, REMOVED)
-        )
-    }
+            // when: the token is rotated and then removed
+            val secret = assertOk(accessTokenFacade.regenerateAccessToken(token, null))
+            val matches = accessTokenFacade.secretMatches(token.identifier, secret)
+            assertOk(accessTokenFacade.deleteToken(token.identifier))
 
-    @Test
-    fun `should notify remaining listeners when a token lifecycle listener fails`() {
-        val token = createToken("releases").accessToken
-        val received = mutableListOf<AccessTokenLifecycleEvent>()
-        accessTokenFacade.pluginExtensions = Extensions(logger).apply {
-            registerEvent<AccessTokenLifecycleEvent> { error("listener failed") }
-            registerEvent<AccessTokenLifecycleEvent> { received.add(it) }
+            // then: rotation succeeded and the second listener received both events
+            assertThat(matches).isTrue()
+            assertThat(events).containsExactly(
+                AccessTokenLifecycleEvent(token.identifier, UPDATED),
+                AccessTokenLifecycleEvent(token.identifier, REMOVED)
+            )
         }
-
-        val secret = assertOk(accessTokenFacade.regenerateAccessToken(token, null))
-        assertThat(accessTokenFacade.secretMatches(token.identifier, secret)).isTrue()
-        assertOk(accessTokenFacade.deleteToken(token.identifier))
-
-        assertThat(received).containsExactly(
-            AccessTokenLifecycleEvent(token.identifier, UPDATED),
-            AccessTokenLifecycleEvent(token.identifier, REMOVED)
-        )
     }
 }

@@ -45,15 +45,15 @@ import panda.std.letIf
 import java.nio.file.Path
 import java.time.LocalDate
 
-class AccessTokenFacade internal constructor(
+class AccessTokenFacade @JvmOverloads internal constructor(
     private val journalist: Journalist,
     private val temporaryRepository: AccessTokenRepository,
     private val persistentRepository: AccessTokenRepository,
-    private val exportService: ExportService
+    private val exportService: ExportService,
+    private val pluginExtensions: Extensions = Extensions(journalist)
 ) : Facade, Journalist {
 
     internal val lifecycleEvents = Extensions(journalist)
-    internal var pluginExtensions: Extensions? = null
 
     fun createAccessToken(request: CreateAccessTokenRequest): CreateAccessTokenResponse {
         val existingToken = request.type.getRepository().findAccessTokenByName(request.name)
@@ -275,9 +275,8 @@ class AccessTokenFacade internal constructor(
         temporaryRepository.countAccessTokens() + persistentRepository.countAccessTokens()
 
     private fun notifyTokenChange(identifier: AccessTokenIdentifier, kind: Kind) {
-        // Clear local authentication state before invoking external listeners.
         val event = lifecycleEvents.emitEvent(AccessTokenLifecycleEvent(identifier, kind))
-        pluginExtensions?.emitEventSafely(event)
+        pluginExtensions.emitEventSafely(event)
     }
 
     private fun AccessTokenType.getRepository(): AccessTokenRepository =

@@ -49,11 +49,10 @@ internal class AccessTokenPlugin : ReposilitePlugin() {
     override fun initialize(): AccessTokenFacade {
         val accessTokenFacade = AccessTokenComponents(
             journalist = this,
+            extensions = extensions(),
             database = reposilite().database,
             runMigrations = parameters().runMigrations
         ).accessTokenFacade()
-
-        accessTokenFacade.pluginExtensions = extensions()
 
         parameters().tokens.forEach {
             val (token) = accessTokenFacade.createAccessToken(it)
