@@ -22,12 +22,17 @@ import com.reposilite.auth.specification.AuthenticationSpecification
 import com.reposilite.shared.unauthorized
 import com.reposilite.token.AccessTokenType
 import com.reposilite.token.api.CreateAccessTokenRequest
+import com.reposilite.token.api.UpdateAccessTokenRequest
 import kotlinx.coroutines.runBlocking
+import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import panda.std.ResultAssertions.assertError
 import panda.std.ResultAssertions.assertOk
+import java.time.Clock
+import java.time.Duration
 import java.time.Instant
+import java.time.ZoneOffset
 
 internal class AuthenticationFacadeTest : AuthenticationSpecification() {
 
@@ -77,6 +82,73 @@ internal class AuthenticationFacadeTest : AuthenticationSpecification() {
 
         // then: the request has been rejected
         assertError(unauthorized("Invalid authorization credentials"), response)
+    }
+
+    @Test
+    fun `should discard cached credentials on secret rotation and removal`() {
+        val token = createToken("releases", "original")
+        val original = Credentials("host", token.name, "original")
+        val rotated = original.copy(secret = "rotated")
+        assertOk(authenticationFacade.authenticateByCredentials(original))
+
+        assertOk(accessTokenFacade.regenerateAccessToken(token, rotated.secret))
+        assertError(authenticationFacade.authenticateByCredentials(original))
+        assertOk(authenticationFacade.authenticateByCredentials(rotated))
+
+        assertOk(accessTokenFacade.deleteToken(token.identifier))
+        assertError(authenticationFacade.authenticateByCredentials(rotated))
+    }
+
+    @Test
+    fun `should apply a shortened expiry to cached credentials`() {
+        val token = createToken("releases", "secret")
+        val credentials = Credentials("host", token.name, "secret")
+        assertOk(authenticationFacade.authenticateByCredentials(credentials))
+
+        assertOk(accessTokenFacade.updateAccessToken(token.name, UpdateAccessTokenRequest(
+            expiresAt = Instant.EPOCH,
+            updateExpiresAt = true
+        )))
+
+        assertError(authenticationFacade.authenticateByCredentials(credentials))
+    }
+
+    @Test
+    fun `should not cache a verification that overlaps a token update`() {
+        val token = createToken("releases", "secret")
+        val credentials = Credentials("host", token.name, "secret")
+        val basic = BasicAuthenticator(accessTokenFacade)
+        authenticationFacade.registerAuthenticator(object : Authenticator by basic {
+            override fun priority(): Double =
+                basic.priority() + 1
+
+            override fun authenticate(credentials: Credentials) =
+                basic.authenticate(credentials).peek { accessTokenFacade.regenerateAccessToken(it, "rotated") }
+        })
+
+        assertOk(authenticationFacade.authenticateByCredentials(credentials))
+        assertError(authenticationFacade.authenticateByCredentials(credentials))
+    }
+
+    @Test
+    fun `should expire cached credentials at token expiry or ten minutes after writing`() {
+        val clock = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC)
+        var elapsed = Duration.ZERO
+        val cache = createAuthenticationCache(clock) { elapsed.toNanos() }
+        val token = createToken("releases", "secret")
+        val credentials = Credentials("host", token.name, "secret")
+        val expiring = credentials.copy(name = "expiring")
+        cache.put(credentials, token)
+        cache.put(expiring, token.copy(name = expiring.name, expiresAt = clock.instant().plusSeconds(120)))
+
+        elapsed = Duration.ofMinutes(1)
+        assertThat(cache.getIfPresent(expiring)).isNotNull()
+        elapsed = Duration.ofMinutes(2)
+        assertThat(cache.getIfPresent(expiring)).isNull()
+        elapsed = Duration.ofMinutes(9)
+        assertThat(cache.getIfPresent(credentials)).isEqualTo(token)
+        elapsed = Duration.ofMinutes(10)
+        assertThat(cache.getIfPresent(credentials)).isNull()
     }
 
     @Test

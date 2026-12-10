@@ -116,7 +116,7 @@ internal class SqlAccessTokenRepository(
 
     override fun saveAccessToken(accessToken: AccessToken): AccessToken =
         transaction(database) {
-            when (getIdByName(accessToken.name)) {
+            when (accessToken.identifier.value) {
                 UNINITIALIZED_ENTITY_ID -> createAccessToken(accessToken)
                 else -> updateAccessToken(accessToken)
             }

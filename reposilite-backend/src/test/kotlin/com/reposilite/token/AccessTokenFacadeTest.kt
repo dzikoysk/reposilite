@@ -16,7 +16,12 @@
 
 package com.reposilite.token
 
+import com.reposilite.plugin.Extensions
 import com.reposilite.token.api.AccessTokenDto
+import com.reposilite.token.api.AccessTokenLifecycleEvent
+import com.reposilite.token.api.AccessTokenLifecycleEvent.Kind.CREATED
+import com.reposilite.token.api.AccessTokenLifecycleEvent.Kind.REMOVED
+import com.reposilite.token.api.AccessTokenLifecycleEvent.Kind.UPDATED
 import com.reposilite.token.api.CreateAccessTokenRequest
 import com.reposilite.token.api.UpdateAccessTokenRequest
 import com.reposilite.token.specification.AccessTokenSpecification
@@ -331,5 +336,47 @@ internal class AccessTokenFacadeTest : AccessTokenSpecification() {
         assertThat(updatedToken.identifier).isEqualTo(existingToken.identifier)
         assertThat(accessTokenFacade.secretMatches(updatedToken.identifier, "updated-secret")).isTrue
         assertThat(accessTokenFacade.getPermissions(updatedToken.identifier)).isEmpty()
+    }
+
+    @Test
+    fun `should publish token lifecycle events with the affected identifier`() {
+        val events = mutableListOf<AccessTokenLifecycleEvent>()
+        accessTokenFacade.pluginExtensions = Extensions(logger).apply {
+            registerEvent<AccessTokenLifecycleEvent> { events.add(it) }
+        }
+
+        val token = createToken("releases").accessToken
+        accessTokenFacade.addPermission(token.identifier, AccessTokenPermission.MANAGER)
+        createToken(token.name)
+        assertOk(accessTokenFacade.regenerateAccessToken(token, "replacement"))
+        assertOk(accessTokenFacade.deleteToken(token.identifier))
+        accessTokenFacade.deleteToken(token.identifier)
+
+        assertThat(events).containsExactly(
+            AccessTokenLifecycleEvent(token.identifier, CREATED),
+            AccessTokenLifecycleEvent(token.identifier, UPDATED),
+            AccessTokenLifecycleEvent(token.identifier, UPDATED),
+            AccessTokenLifecycleEvent(token.identifier, UPDATED),
+            AccessTokenLifecycleEvent(token.identifier, REMOVED)
+        )
+    }
+
+    @Test
+    fun `should notify remaining listeners when a token lifecycle listener fails`() {
+        val token = createToken("releases").accessToken
+        val received = mutableListOf<AccessTokenLifecycleEvent>()
+        accessTokenFacade.pluginExtensions = Extensions(logger).apply {
+            registerEvent<AccessTokenLifecycleEvent> { error("listener failed") }
+            registerEvent<AccessTokenLifecycleEvent> { received.add(it) }
+        }
+
+        val secret = assertOk(accessTokenFacade.regenerateAccessToken(token, null))
+        assertThat(accessTokenFacade.secretMatches(token.identifier, secret)).isTrue()
+        assertOk(accessTokenFacade.deleteToken(token.identifier))
+
+        assertThat(received).containsExactly(
+            AccessTokenLifecycleEvent(token.identifier, UPDATED),
+            AccessTokenLifecycleEvent(token.identifier, REMOVED)
+        )
     }
 }

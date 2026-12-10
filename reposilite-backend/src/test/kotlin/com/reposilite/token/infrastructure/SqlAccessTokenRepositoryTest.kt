@@ -88,6 +88,21 @@ internal class SqlAccessTokenRepositoryTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["sqlite --temporary", "h2 --temporary"])
+    fun `renaming a token preserves its identifier`(databaseConfiguration: String) {
+        DatabaseConnectionFactory.createConnection(workingDirectory, databaseConfiguration, 1).use {
+            val repository = SqlAccessTokenRepository(it.database, journalist, emptyArray())
+            val token = repository.saveAccessToken(AccessToken(name = "original"))
+
+            val renamed = repository.saveAccessToken(token.copy(name = "renamed"))
+
+            assertThat(renamed.identifier).isEqualTo(token.identifier)
+            assertThat(repository.findAccessTokenByName("original")).isNull()
+            assertThat(repository.findAccessTokenByName("renamed")).isEqualTo(renamed)
+        }
+    }
+
     @Test
     fun `migration 004 removes orphaned permissions and routes`() {
         // given: a SQLite database without foreign key enforcement (the legacy state that leaked rows)

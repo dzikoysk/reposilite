@@ -17,6 +17,7 @@ package com.reposilite.token
 
 import com.reposilite.journalist.Journalist
 import com.reposilite.journalist.Logger
+import com.reposilite.plugin.Extensions
 import com.reposilite.plugin.api.Facade
 import com.reposilite.shared.ErrorResponse
 import com.reposilite.shared.notFoundError
@@ -27,6 +28,11 @@ import com.reposilite.token.AccessTokenType.PERSISTENT
 import com.reposilite.token.api.AccessTokenDetails
 import com.reposilite.token.api.AccessTokenDetailsDto
 import com.reposilite.token.api.AccessTokenDto
+import com.reposilite.token.api.AccessTokenLifecycleEvent
+import com.reposilite.token.api.AccessTokenLifecycleEvent.Kind
+import com.reposilite.token.api.AccessTokenLifecycleEvent.Kind.CREATED
+import com.reposilite.token.api.AccessTokenLifecycleEvent.Kind.REMOVED
+import com.reposilite.token.api.AccessTokenLifecycleEvent.Kind.UPDATED
 import com.reposilite.token.api.CreateAccessTokenRequest
 import com.reposilite.token.api.CreateAccessTokenResponse
 import com.reposilite.token.api.SecretType
@@ -45,6 +51,9 @@ class AccessTokenFacade internal constructor(
     private val persistentRepository: AccessTokenRepository,
     private val exportService: ExportService
 ) : Facade, Journalist {
+
+    internal val lifecycleEvents = Extensions(journalist)
+    internal var pluginExtensions: Extensions? = null
 
     fun createAccessToken(request: CreateAccessTokenRequest): CreateAccessTokenResponse {
         val existingToken = request.type.getRepository().findAccessTokenByName(request.name)
@@ -70,13 +79,15 @@ class AccessTokenFacade internal constructor(
                     )
                 )
                 .toDto()
-        oppositeToken?.let { request.type.getOppositeRepository().deleteAccessToken(it.identifier) }
-
-        val routes = syncPermissionsAndRoutes(
-            identifier = createdToken.identifier,
-            permissions = request.permissions,
-            routeRequests = request.routes
-        )
+        val routes = try {
+            oppositeToken?.let {
+                request.type.getOppositeRepository().deleteAccessToken(it.identifier)
+                notifyTokenChange(it.identifier, REMOVED)
+            }
+            syncPermissionsAndRoutes(createdToken.identifier, request.permissions, request.routes)
+        } finally {
+            notifyTokenChange(createdToken.identifier, if (existingToken == null) CREATED else UPDATED)
+        }
 
         return CreateAccessTokenResponse(
             accessToken = createdToken,
@@ -97,7 +108,11 @@ class AccessTokenFacade internal constructor(
             ))
             .toDto()
 
-        syncPermissionsAndRoutes(updated.identifier, request.permissions, request.routes)
+        try {
+            syncPermissionsAndRoutes(updated.identifier, request.permissions, request.routes)
+        } finally {
+            notifyTokenChange(updated.identifier, UPDATED)
+        }
 
         return getAccessTokenDetails(updated).asSuccess()
     }
@@ -107,18 +122,19 @@ class AccessTokenFacade internal constructor(
         permissions: Set<AccessTokenPermission>?,
         routeRequests: Set<CreateAccessTokenRequest.Route>?,
     ): Set<Route> {
+        val repository = identifier.type.getRepository()
         permissions?.let {
             val currentPermissions = getPermissions(identifier)
-            (currentPermissions - it).forEach { permission -> deletePermission(identifier, permission) }
-            (it - currentPermissions).forEach { permission -> addPermission(identifier, permission) }
+            (currentPermissions - it).forEach { permission -> repository.deletePermission(identifier, permission) }
+            (it - currentPermissions).forEach { permission -> repository.addPermission(identifier, permission) }
         }
 
         if (routeRequests == null) return getRoutes(identifier)
 
         val routes = routeRequests.flatMapTo(HashSet()) { route -> route.permissions.map { Route(route.path, it) } }
         val currentRoutes = getRoutes(identifier)
-        (currentRoutes - routes).forEach { deleteRoute(identifier, it) }
-        (routes - currentRoutes).forEach { addRoute(identifier, it) }
+        (currentRoutes - routes).forEach { repository.deleteRoute(identifier, it) }
+        (routes - currentRoutes).forEach { repository.addRoute(identifier, it) }
         return routes
     }
 
@@ -160,6 +176,7 @@ class AccessTokenFacade internal constructor(
 
     fun addPermission(identifier: AccessTokenIdentifier, permission: AccessTokenPermission): AccessTokenPermission =
         identifier.type.getRepository().addPermission(identifier, permission)
+            .also { notifyTokenChange(identifier, UPDATED) }
 
     fun hasPermission(identifier: AccessTokenIdentifier, permission: AccessTokenPermission): Boolean =
         identifier.type.getRepository().findAccessTokenPermissionsById(identifier).contains(permission)
@@ -183,18 +200,22 @@ class AccessTokenFacade internal constructor(
 
     fun deletePermission(identifier: AccessTokenIdentifier, permission: AccessTokenPermission) =
         identifier.type.getRepository().deletePermission(identifier, permission)
+            .also { notifyTokenChange(identifier, UPDATED) }
 
     fun getPermissions(identifier: AccessTokenIdentifier): Set<AccessTokenPermission> =
         identifier.type.getRepository().findAccessTokenPermissionsById(identifier)
 
     fun addRoute(identifier: AccessTokenIdentifier, route: Route): Route =
         identifier.type.getRepository().addRoute(identifier, route)
+            .also { notifyTokenChange(identifier, UPDATED) }
 
     fun deleteRoute(identifier: AccessTokenIdentifier, route: Route) =
         identifier.type.getRepository().deleteRoute(identifier, route)
+            .also { notifyTokenChange(identifier, UPDATED) }
 
     fun deleteRoutesByPath(identifier: AccessTokenIdentifier, path: String) =
         identifier.type.getRepository().deleteRoutesByPath(identifier, path)
+            .also { notifyTokenChange(identifier, UPDATED) }
 
     fun getRoutes(id: AccessTokenIdentifier): Set<Route> =
         id.type.getRepository().findAccessTokenRoutesById(id)
@@ -208,10 +229,13 @@ class AccessTokenFacade internal constructor(
             )
             ?.let { it.identifier.type.getRepository().saveAccessToken(it) }
             ?.toDto()
+            ?.also { notifyTokenChange(it.identifier, UPDATED) }
 
     fun deleteToken(id: AccessTokenIdentifier): Result<Unit, ErrorResponse> =
         getRawAccessTokenById(id)
-            ?.let { it.identifier.type.getRepository().deleteAccessToken(it.identifier).asSuccess() }
+            ?.let { it.identifier.type.getRepository().deleteAccessToken(it.identifier) }
+            ?.also { notifyTokenChange(id, REMOVED) }
+            ?.asSuccess()
             ?: notFoundError("Token not found")
 
     fun regenerateAccessToken(accessTokenDto: AccessTokenDto, secret: String?, secretType: SecretType = RAW): Result<String, ErrorResponse> {
@@ -221,6 +245,7 @@ class AccessTokenFacade internal constructor(
         return getRawAccessTokenById(accessTokenDto.identifier)
             ?.copy(encryptedSecret = encodedSecret)
             ?.let { it.identifier.type.getRepository().saveAccessToken(it) }
+            ?.also { notifyTokenChange(it.identifier, UPDATED) }
             ?.let { rawSecret.asSuccess() }
             ?: return notFoundError("Token not found")
     }
@@ -248,6 +273,12 @@ class AccessTokenFacade internal constructor(
 
     fun count(): Long =
         temporaryRepository.countAccessTokens() + persistentRepository.countAccessTokens()
+
+    private fun notifyTokenChange(identifier: AccessTokenIdentifier, kind: Kind) {
+        // Clear local authentication state before invoking external listeners.
+        val event = lifecycleEvents.emitEvent(AccessTokenLifecycleEvent(identifier, kind))
+        pluginExtensions?.emitEventSafely(event)
+    }
 
     private fun AccessTokenType.getRepository(): AccessTokenRepository =
         if (this == PERSISTENT) persistentRepository else temporaryRepository

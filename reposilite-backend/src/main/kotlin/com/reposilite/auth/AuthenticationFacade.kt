@@ -18,6 +18,8 @@ package com.reposilite.auth
 
 import com.github.benmanes.caffeine.cache.Cache
 import com.github.benmanes.caffeine.cache.Caffeine
+import com.github.benmanes.caffeine.cache.Expiry
+import com.github.benmanes.caffeine.cache.Ticker
 import com.reposilite.auth.api.Credentials
 import com.reposilite.auth.api.SessionDetails
 import com.reposilite.auth.application.BruteForceProtectionSettings
@@ -30,12 +32,14 @@ import com.reposilite.shared.unauthorizedError
 import com.reposilite.token.AccessTokenFacade
 import com.reposilite.token.AccessTokenIdentifier
 import com.reposilite.token.api.AccessTokenDto
+import com.reposilite.token.api.AccessTokenLifecycleEvent
 import panda.std.Result
 import panda.std.asSuccess
 import panda.std.reactive.Reference
+import java.time.Clock
+import java.time.Duration
 import java.util.SortedSet
 import java.util.concurrent.TimeUnit.HOURS
-import java.util.concurrent.TimeUnit.MINUTES
 
 private data class FailedAttempt(
     val count: Int,
@@ -49,12 +53,14 @@ class AuthenticationFacade(
     private val bruteForceProtectionSettings: Reference<BruteForceProtectionSettings> = Reference.reference(BruteForceProtectionSettings())
 ) : Journalist, Facade {
 
-    private val authenticationCache: Cache<Credentials, AccessTokenDto> =
-        Caffeine
-            .newBuilder()
-            .maximumSize(16)
-            .expireAfterAccess(1, MINUTES)
-            .build()
+    @Volatile
+    private var authenticationCache = createAuthenticationCache()
+
+    init {
+        accessTokenFacade.lifecycleEvents.registerEvent<AccessTokenLifecycleEvent> {
+            authenticationCache = createAuthenticationCache()
+        }
+    }
 
     private val failedAttempts: Cache<String, FailedAttempt> by lazy {
         Caffeine
@@ -72,9 +78,12 @@ class AuthenticationFacade(
             return unauthorizedError("Invalid authorization credentials")
         }
 
+        // A verification already in progress may only populate the cache it started with.
+        val cache = authenticationCache
         val result =
-            authenticationCache
+            cache
                 .getIfPresent(credentials)
+                ?.takeUnless(AccessTokenDto::isExpired)
                 ?.asSuccess()
                 ?: authenticators
                     .asSequence()
@@ -85,7 +94,7 @@ class AuthenticationFacade(
                             .onError { logger.debug("${credentials.name}@${credentials.ip} failed to authenticate with ${authenticator.realm()} realm due to $it") }
                     }
                     .firstOrNull { it.isOk }
-                    ?.peek { authenticationCache.put(credentials, it) }
+                    ?.peek { cache.put(credentials, it) }
                 ?: unauthorizedError("Invalid authorization credentials")
 
         trackBruteForceAttempt(ip = credentials.ip, success = result.isOk)
@@ -152,4 +161,15 @@ class AuthenticationFacade(
     override fun getLogger(): Logger =
         journalist.logger
 
+}
+
+internal fun createAuthenticationCache(clock: Clock = Clock.systemUTC(), ticker: Ticker = Ticker.systemTicker()): Cache<Credentials, AccessTokenDto> {
+    val maxAge = Duration.ofMinutes(10)
+    return Caffeine.newBuilder()
+        .maximumSize(16)
+        .ticker(ticker)
+        .expireAfter(Expiry.writing<Credentials, AccessTokenDto> { _, token ->
+            token.expiresAt?.let { Duration.between(clock.instant(), it).coerceIn(Duration.ZERO, maxAge) } ?: maxAge
+        })
+        .build()
 }
