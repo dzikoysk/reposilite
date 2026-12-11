@@ -69,6 +69,7 @@ function requestStatus() {
         }
       })
       .catch((error) => {
+        if (stopped) return
         if (!statusFailed) createErrorToast(`Cannot load instance status`)
         statusFailed = true
         console.log(error)
