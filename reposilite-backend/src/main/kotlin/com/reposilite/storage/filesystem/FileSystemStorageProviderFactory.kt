@@ -20,53 +20,18 @@ import com.reposilite.journalist.Journalist
 import com.reposilite.status.FailureFacade
 import com.reposilite.storage.StorageProviderFactory
 import java.nio.file.Path
+import java.util.UUID
 import java.util.regex.Pattern
 import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteIfExists
 
 class FileSystemStorageProviderFactory : StorageProviderFactory<FileSystemStorageProvider, FileSystemStorageProviderSettings> {
 
-    internal companion object {
+    private companion object {
         private val DISPLAY_SIZE_PATTERN = Pattern.compile("(\\d+)(([KkMmGg])[Bb])")
         private const val KB_FACTOR: Long = 1024
         private const val MB_FACTOR = 1024 * KB_FACTOR
         private const val GB_FACTOR = 1024 * MB_FACTOR
-
-        fun of(journalist: Journalist, rootDirectory: Path, quota: String?): FileSystemStorageProvider =
-            if (quota == null) {
-                NoQuota(journalist, rootDirectory)
-            } else if (quota.endsWith("%")) {
-                val percentage = quota.substring(0, quota.length - 1).toInt() / 100.0
-                val usageTracker = UsageTracker(rootDirectory)
-                PercentageQuota(journalist, rootDirectory, usageTracker, percentage)
-            } else {
-                val maxSize = displaySizeToBytesCount(quota)
-                val usageTracker = UsageTracker(rootDirectory)
-                FixedQuota(journalist, rootDirectory, usageTracker, maxSize)
-            }
-
-        /**
-         * @param rootDirectory root directory of storage space
-         * @param maxSize the largest amount of storage available for use, in bytes
-         */
-        fun of(journalist: Journalist, rootDirectory: Path, maxSize: Long): FileSystemStorageProvider =
-            FixedQuota(
-                journalist = journalist,
-                rootDirectory = rootDirectory,
-                usageTracker = UsageTracker(rootDirectory),
-                maxSize = maxSize,
-            )
-
-        /**
-         * @param rootDirectory root directory of storage space
-         * @param maxPercentage the maximum percentage of the disk available for use
-         */
-        fun of(journalist: Journalist, rootDirectory: Path, maxPercentage: Double): FileSystemStorageProvider =
-            PercentageQuota(
-                journalist = journalist,
-                rootDirectory = rootDirectory,
-                usageTracker = UsageTracker(rootDirectory),
-                maxPercentage = maxPercentage,
-            )
 
         private fun displaySizeToBytesCount(displaySize: String): Long {
             val match = DISPLAY_SIZE_PATTERN.matcher(displaySize)
@@ -101,11 +66,22 @@ class FileSystemStorageProviderFactory : StorageProviderFactory<FileSystemStorag
 
         repositoryDirectory.createDirectories()
 
-        return of(
-            journalist = journalist,
-            rootDirectory = repositoryDirectory,
-            quota = settings.quota,
-        )
+        val root = repositoryDirectory.toRealPath()
+        val key = UUID.nameUUIDFromBytes(root.toString().toByteArray())
+        val counter = workingDirectory.resolveSibling(".local").resolve("usage").resolve(key.toString())
+        val quota = settings.quota
+
+        if (quota == null || quota == "100%") {
+            runCatching { counter.deleteIfExists() }
+                .onFailure { failureFacade.throwException("Cannot discard usage for $repositoryName", it) }
+            return NoQuota(journalist, repositoryDirectory)
+        }
+
+        val tracker = UsageTracker(root, counter, failureFacade)
+        return when {
+            quota.endsWith("%") -> PercentageQuota(journalist, repositoryDirectory, tracker, quota.dropLast(1).toInt() / 100.0)
+            else -> FixedQuota(journalist, repositoryDirectory, tracker, displaySizeToBytesCount(quota))
+        }
     }
 
     override val settingsType: Class<FileSystemStorageProviderSettings> =

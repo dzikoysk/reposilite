@@ -24,7 +24,7 @@ import io.javalin.openapi.Custom
 data class FileSystemStorageProviderSettings(
     @get:Custom(name = "const", value = "fs")
     override val type: String = "fs",
-    @get:Doc(title = "Quota", description = "Control the maximum amount of data stored in this repository. Supported formats: 90%, 500MB, 10GB. Null or absent means no quota enforcement (default).")
+    @get:Doc(title = "Quota", description = "Limit stored data to a size (500MB, 10GB) or a percentage of total disk capacity (90%). Leave unset or use 100% to disable quota tracking.")
     val quota: String? = null,
     @get:Doc(title = "Mount", description = "Use custom directory to locate the repository data (optional, by default it's './repositories/{name}')")
     val mount: String = "",

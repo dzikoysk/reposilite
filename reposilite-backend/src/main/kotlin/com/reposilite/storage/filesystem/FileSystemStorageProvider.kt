@@ -19,10 +19,11 @@ package com.reposilite.storage.filesystem
 import com.reposilite.journalist.Journalist
 import com.reposilite.shared.ErrorResponse
 import com.reposilite.shared.badRequest
+import com.reposilite.shared.badRequestError
+import com.reposilite.shared.internalServer
 import com.reposilite.shared.notFound
 import com.reposilite.shared.stream.BoundedInputStream
 import com.reposilite.shared.stream.BoundedInputStreamLimitExceededException
-import com.reposilite.shared.toErrorResponse
 import com.reposilite.shared.toErrorResult
 import com.reposilite.storage.FilesComparator
 import com.reposilite.storage.StorageProvider
@@ -39,14 +40,14 @@ import com.reposilite.storage.type
 import io.javalin.http.ContentType
 import io.javalin.http.ContentType.APPLICATION_OCTET_STREAM
 import io.javalin.http.HttpStatus.INSUFFICIENT_STORAGE
+import io.javalin.http.HttpStatus.SERVICE_UNAVAILABLE
 import panda.std.Result
 import panda.std.asSuccess
-import panda.std.mapToUnit
 import java.io.Closeable
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
-import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
@@ -54,6 +55,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.withLock
+import kotlin.concurrent.write
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createParentDirectories
 import kotlin.io.path.createTempFile
@@ -63,8 +66,11 @@ import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
 import kotlin.io.path.extension
 import kotlin.io.path.fileSize
+import kotlin.io.path.fileStore
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.isDirectory
+import kotlin.io.path.isRegularFile
+import kotlin.io.path.isSymbolicLink
 import kotlin.io.path.moveTo
 import kotlin.io.path.name
 import kotlin.io.path.outputStream
@@ -74,10 +80,9 @@ import kotlin.io.path.useDirectoryEntries
 /**
  * @param rootDirectory root directory of storage space
  */
-abstract class FileSystemStorageProvider internal constructor(
+abstract class FileSystemStorageProvider protected constructor(
     val journalist: Journalist,
     val rootDirectory: Path,
-    private val usageTracker: UsageTracker? = null,
 ) : StorageProvider {
 
     private enum class LockMode {
@@ -91,6 +96,10 @@ abstract class FileSystemStorageProvider internal constructor(
         val holders: AtomicInteger = AtomicInteger(0),
     )
 
+    internal open val usageTracker: UsageTracker? = null
+
+    private val lifecycle = ReentrantReadWriteLock()
+    private var closed = false
     private val lockedLocations = ConcurrentHashMap<Location, FileAccessor>()
 
     internal fun lockedLocationsSize(): Int =
@@ -134,32 +143,57 @@ abstract class FileSystemStorageProvider internal constructor(
 
     override fun putFile(location: Location, inputStream: InputStream): Result<Unit, ErrorResponse> =
         inputStream.use { data ->
-            canHold(0)
-                .mapErr { INSUFFICIENT_STORAGE.toErrorResponse("Not enough storage space available: ${it.message}") }
-                .flatMap { limit -> location.resolveWithRootDirectory().map { limit to it } }
-                .peek { (_, file) -> file.createParentDirectories() }
-                .flatMap { (limit, file) ->
-                    // TO-FIX: FS locks are not truly respected, there might be a need to enhanced it with .lock file to be sure if it's respected.
-                    // In theory people shouldn't redeploy multiple times the same file, but who knows.
-                    // Let's try with temporary files.
-                    // ~ https://github.com/dzikoysk/reposilite/issues/264
-
+            location.resolveWithRootDirectory().flatMap { file ->
+                uploadLimit(file).flatMap { limit ->
                     useTempFile { temporaryFile ->
                         copyBounded(source = data, destination = temporaryFile, maxBytes = limit)
-                            // Re-check post-write: InputStream.available() is just a hint and returns 0 for HTTP request bodies.
-                            .flatMap { canHold(temporaryFile.fileSize()).mapErr { INSUFFICIENT_STORAGE.toErrorResponse("Not enough storage space available: ${it.message}") } }
-                            .peek {
-                                val size = temporaryFile.fileSize()
-                                val oldSize = if (file.exists()) file.fileSize() else 0L
-                                acquireFileAccessLock(location, LockMode.WRITE).use {
-                                    temporaryFile.moveTo(file, overwrite = true)
-                                }
-                                usageTracker?.addDelta(size - oldSize)
-                            }
-                            .mapToUnit()
+                            .flatMap { commitFile(location, file, temporaryFile) }
                     }
                 }
+            }
         }
+
+    private fun uploadLimit(file: Path): Result<Long, ErrorResponse> =
+        when (usageTracker) {
+            null -> canHold(0)
+            else -> lifecycle.write {
+                canHold(0).map { available ->
+                    minOf(available + replacedSize(file), rootDirectory.fileStore().usableSpace)
+                }
+            }
+        }
+
+    private fun mutate(path: Path, action: () -> Result<Unit, ErrorResponse>): Result<Unit, ErrorResponse> {
+        // Only quota-enabled repositories need to serialize mutations across different paths.
+        val lock = if (usageTracker == null) lifecycle.readLock() else lifecycle.writeLock()
+        return lock.withLock {
+            when {
+                closed -> SERVICE_UNAVAILABLE.toErrorResult("Storage provider is closed")
+                usageTracker != null && path.hasLinkedParent() -> badRequestError("Cannot modify files through a symbolic link")
+                else -> action()
+            }
+        }
+    }
+
+    private fun Path.hasLinkedParent(): Boolean =
+        generateSequence(parent) { it.parent }.takeWhile { it != rootDirectory }.any { it.isSymbolicLink() }
+
+    private fun replacedSize(file: Path): Long =
+        if (usageTracker != null && file.isRegularFile(NOFOLLOW_LINKS)) file.fileSize() else 0L
+
+    private fun commitFile(location: Location, file: Path, temporaryFile: Path): Result<Unit, ErrorResponse> =
+        acquireFileAccessLock(location, LockMode.WRITE).use {
+            mutate(file) {
+                val delta = temporaryFile.fileSize() - replacedSize(file)
+                canHold(delta.coerceAtLeast(0)).map {
+                    file.createParentDirectories()
+                    updateUsage(delta) { temporaryFile.moveTo(file, overwrite = true) }
+                }
+            }
+        }
+
+    private fun updateUsage(delta: Long, mutation: () -> Unit) =
+        usageTracker?.update(delta, mutation) ?: mutation()
 
     private inline fun <T> useTempFile(block: (Path) -> T): T {
         val temporaryFile = createTempFile("reposilite-", "-fs-put")
@@ -250,24 +284,19 @@ abstract class FileSystemStorageProvider internal constructor(
 
     @OptIn(ExperimentalPathApi::class)
     override fun removeFile(location: Location): Result<Unit, ErrorResponse> =
-        // No read/write lock yet — concurrent delete + read/write on the same location is rare in practice.
-        location
-            .resolveWithRootDirectory()
+        location.resolveWithRootDirectory()
             .filter({ !it.normalize().equals(rootDirectory.normalize()) }, { badRequest("Cannot remove repository root") })
-            .map { rootPath ->
-                val removedSize = when {
-                    rootPath.isDirectory() -> Files.walk(rootPath).use { stream ->
-                        stream.filter { it.type() == FILE }
-                            .mapToLong { it.fileSize() }
-                            .sum()
+            .flatMap { path ->
+                mutate(path) {
+                    val removed = usageTracker?.sizeOf(path) ?: 0L
+                    updateUsage(-removed) {
+                        when {
+                            path.isDirectory(NOFOLLOW_LINKS) -> path.deleteRecursively()
+                            else -> path.deleteExisting()
+                        }
                     }
-                    else -> rootPath.fileSize()
+                    Unit.asSuccess()
                 }
-                when {
-                    rootPath.isDirectory() -> rootPath.deleteRecursively()
-                    else -> rootPath.deleteExisting()
-                }
-                usageTracker?.addDelta(-removedSize)
             }
 
     override fun getFiles(location: Location): Result<List<Location>, ErrorResponse> =
@@ -302,7 +331,18 @@ abstract class FileSystemStorageProvider internal constructor(
             .fold({ true }, { false })
 
     override fun usage(): Result<Long, ErrorResponse> =
-        if (usageTracker != null) usageTracker.getUsage().asSuccess() else (-1L).asSuccess()
+        lifecycle.write {
+            Result.supplyThrowing { usageTracker?.usage() ?: -1L }
+                .mapErr { internalServer("Cannot measure repository usage: ${it.message}") }
+        }
+
+    override fun shutdown() {
+        lifecycle.write {
+            if (closed) return
+            closed = true
+            usageTracker?.save()
+        }
+    }
 
     private fun Result<Path, ErrorResponse>.exists(): Result<Path, ErrorResponse> =
         filter({ it.exists() }) { notFound("File not found") }

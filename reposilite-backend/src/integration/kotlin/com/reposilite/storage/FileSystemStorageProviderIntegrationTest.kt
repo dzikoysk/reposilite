@@ -34,6 +34,7 @@ import panda.std.ResultAssertions.assertOk
 import java.io.File
 import java.io.InputStream
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -138,6 +139,28 @@ internal class FileSystemStorageProviderIntegrationTest : StorageProviderIntegra
         }
 
         @Test
+        fun `should recheck quota when another upload finishes while waiting for a writer lock`() {
+            // given: a replacement waiting for an existing reader to close
+            val file = "first.jar".toLocation()
+            val payload = ByteArray(600 * 1024)
+            assertOk(storageProvider.putFile(file, "a".byteInputStream()))
+            val replacement = FutureTask { storageProvider.putFile(file, payload.inputStream()) }
+
+            // when: a different upload consumes the remaining space
+            assertOk(storageProvider.getFile(file)).use {
+                val writer = thread(isDaemon = true) { replacement.run() }
+                awaitTerminalOrParked(writer)
+                val second = FutureTask { storageProvider.putFile("second.jar".toLocation(), payload.inputStream()) }
+                thread(isDaemon = true) { second.run() }
+                assertOk(second.get(SAFETY_TIMEOUT_MS, TimeUnit.MILLISECONDS))
+            }
+
+            // then: only the second upload fits
+            assertThat(assertError(replacement.get(SAFETY_TIMEOUT_MS, TimeUnit.MILLISECONDS)).status).isEqualTo(507)
+            assertThat(assertOk(storageProvider.usage())).isEqualTo(payload.size + 1L)
+        }
+
+        @Test
         fun `should reject upload exceeding quota when the stream reports zero available bytes`() {
             // given: a payload larger than the configured 1 MB quota whose available() always returns 0
             val payload = ByteArray(2 * 1024 * 1024) { 'a'.code.toByte() }
@@ -167,9 +190,9 @@ internal class FileSystemStorageProviderIntegrationTest : StorageProviderIntegra
         }
 
         @Test
-        fun `should reject an upload meaningfully over the quota boundary`() {
-            // given: a payload comfortably above the configured 1 MB
-            val payload = ByteArray(2 * 1024 * 1024) { 'a'.code.toByte() }
+        fun `should reject an upload one byte over the quota boundary`() {
+            // given: one byte beyond the configured 1 MB
+            val payload = ByteArray(1024 * 1024 + 1)
 
             // when: the upload is attempted
             val response = storageProvider.putFile("/over.jar".toLocation(), payload.inputStream())

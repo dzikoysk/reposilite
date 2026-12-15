@@ -62,8 +62,10 @@ internal class RepositoryProvider(
 
     init {
         repositoriesSource.subscribe {
-            repositories.forEach { (_, repository) -> repository.shutdown() }
-            this.repositories = createRepositories(it)
+            synchronized(this) {
+                repositories.forEach { (_, repository) -> repository.shutdown() }
+                repositories = createRepositories(it)
+            }
         }
     }
 
@@ -110,9 +112,11 @@ internal class RepositoryProvider(
             ?.asSuccess()
             ?: notFoundError("Repository $name not found")
 
+    @Synchronized
     fun getRepository(name: String): Repository? =
         repositories[name]
 
+    @Synchronized
     fun getRepositories(): Collection<Repository> =
         repositories.values
 

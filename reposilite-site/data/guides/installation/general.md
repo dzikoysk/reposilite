@@ -169,6 +169,15 @@ Shared configuration can be modified by access token with management permission 
 
 ![Dashboard / Configuration](/images/guides/web-interface-configuration.png)
 
+#### Filesystem quotas
+
+Leave `storageProvider.quota` unset or set it to `100%` to disable quota tracking.
+To enforce a limit, use a fixed size such as `10GB` or a percentage of total disk capacity such as `90%`.
+
+Reposilite tracks usage in memory and saves the count under `.local/usage` on graceful shutdown or configuration reload.
+At startup it reads and removes the saved count. Without a valid count, the first quota check scans the repository.
+Use one writer per repository. Changes made outside Reposilite, even while it is stopped, can leave the count out of date.
+
 #### Shared configuration as file
 
 Most users should use default configuration with shared configuration in database that offers support for hot-reloading and automatic updates, 
@@ -221,7 +230,6 @@ Example output:
         "visibility": "PUBLIC",
         "storageProvider": {
           "type": "fs",
-          "quota": "100%",
           "mount": ""
         },
         "redeployment": false,
@@ -233,7 +241,6 @@ Example output:
         "visibility": "PUBLIC",
         "storageProvider": {
           "type": "fs",
-          "quota": "100%",
           "mount": ""
         },
         "redeployment": false,
@@ -245,7 +252,6 @@ Example output:
         "visibility": "PRIVATE",
         "storageProvider": {
           "type": "fs",
-          "quota": "100%",
           "mount": ""
         },
         "redeployment": false,

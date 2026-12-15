@@ -32,12 +32,11 @@ import kotlin.io.path.fileStore
 internal class FixedQuota(
     journalist: Journalist,
     rootDirectory: Path,
-    usageTracker: UsageTracker,
+    override val usageTracker: UsageTracker,
     private val maxSize: Long,
 ) : FileSystemStorageProvider(
     journalist = journalist,
     rootDirectory = rootDirectory,
-    usageTracker = usageTracker,
 ) {
 
     init {
@@ -48,8 +47,10 @@ internal class FixedQuota(
 
     override fun canHold(contentLength: Long): Result<Long, ErrorResponse> =
         usage()
-            .map { usage -> maxSize - usage }
-            .filter({ available -> contentLength <= available }, { INSUFFICIENT_STORAGE.toErrorResponse("Repository cannot hold the given file (${maxSize - it} + $contentLength > $maxSize)") })
+            .filter({ used -> contentLength == 0L || contentLength <= maxSize - used }) { used ->
+                INSUFFICIENT_STORAGE.toErrorResponse("Repository cannot hold the given file ($used + $contentLength > $maxSize)")
+            }
+            .map { used -> (maxSize - used).coerceAtLeast(0) }
 
 }
 
@@ -60,12 +61,11 @@ internal class FixedQuota(
 internal class PercentageQuota(
     journalist: Journalist,
     rootDirectory: Path,
-    usageTracker: UsageTracker,
+    override val usageTracker: UsageTracker,
     private val maxPercentage: Double,
 ) : FileSystemStorageProvider(
     journalist = journalist,
     rootDirectory = rootDirectory,
-    usageTracker = usageTracker,
 ) {
 
     init {
@@ -77,9 +77,8 @@ internal class PercentageQuota(
     override fun canHold(contentLength: Long): Result<Long, ErrorResponse> =
         usage()
             .map { usage ->
-                val capacity = rootDirectory.fileStore().usableSpace
-                val max = capacity * maxPercentage
-                max.toLong() - usage
+                val maxSize = (rootDirectory.fileStore().totalSpace * maxPercentage).toLong()
+                (maxSize - usage).coerceAtLeast(0)
             }
             .filter({ available -> contentLength <= available }, { INSUFFICIENT_STORAGE.toErrorResponse("Repository cannot hold the given file ($contentLength too much for $maxPercentage%)") })
 
