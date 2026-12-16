@@ -23,7 +23,9 @@ import com.reposilite.shared.ErrorResponse
 import com.reposilite.shared.http.AuthenticationMethod.LOOPBACK_LINK
 import com.reposilite.shared.http.RemoteClient
 import com.reposilite.shared.http.RemoteCredentials
+import com.reposilite.shared.notFound
 import com.reposilite.shared.toErrorResponse
+import com.reposilite.storage.api.DocumentInfo
 import com.reposilite.storage.api.FileDetails
 import com.reposilite.storage.api.Location
 import com.reposilite.storage.api.toLocation
@@ -48,7 +50,7 @@ internal class RepositoryLoopbackClient(
                 repository = repositoryName,
                 gav = toGav(uri)
             )
-        )
+        ).filter({ it is DocumentInfo }, { notFound("Requested file is a directory") })
 
     override fun get(uri: String, credentials: RemoteCredentials?, connectTimeoutInSeconds: Int, readTimeoutInSeconds: Int): Result<InputStream, ErrorResponse> =
         repositoryService.findFile(
