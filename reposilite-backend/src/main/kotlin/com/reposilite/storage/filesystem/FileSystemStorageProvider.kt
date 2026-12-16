@@ -155,7 +155,7 @@ abstract class FileSystemStorageProvider protected constructor(
 
     private fun uploadLimit(file: Path): Result<Long, ErrorResponse> =
         when (usageTracker) {
-            null -> canHold(0)
+            null -> canHold(0).map { available -> minOf(available, rootDirectory.fileStore().usableSpace) }
             else -> lifecycle.write {
                 canHold(0).map { available ->
                     minOf(available + replacedSize(file), rootDirectory.fileStore().usableSpace)

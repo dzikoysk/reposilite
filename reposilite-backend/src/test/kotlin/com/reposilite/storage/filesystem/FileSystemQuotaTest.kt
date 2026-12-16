@@ -130,6 +130,25 @@ internal class FileSystemQuotaTest {
         assertThat(assertOk(storage().usage())).isEqualTo(6L)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["bad%", "101%", "0"])
+    fun `should preserve saved usage when the quota is invalid`(quota: String) {
+        // given
+        val first = storage()
+        assertOk(first.putFile("artifact".toLocation(), "123".byteInputStream()))
+        first.shutdown()
+        val counter = workspace.resolve(".local/usage").listDirectoryEntries().single()
+
+        // when
+        assertThrows<IllegalArgumentException> { storage(quota) }
+
+        // then
+        assertThat(counter.readText().trim()).isEqualTo("3")
+        val restored = storage()
+        assertThat(counter).doesNotExist()
+        assertThat(assertOk(restored.usage())).isEqualTo(3L)
+    }
+
     @Test
     fun `should report a broken counter and measure usage on first request`() {
         // given
@@ -138,6 +157,7 @@ internal class FileSystemQuotaTest {
 
         // when
         val tracker = UsageTracker(root, counter, failures)
+        tracker.restore()
         root.resolve("artifact").writeText("123")
 
         // then

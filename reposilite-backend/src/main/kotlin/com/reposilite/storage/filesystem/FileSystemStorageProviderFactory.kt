@@ -81,7 +81,7 @@ class FileSystemStorageProviderFactory : StorageProviderFactory<FileSystemStorag
         return when {
             quota.endsWith("%") -> PercentageQuota(journalist, repositoryDirectory, tracker, quota.dropLast(1).toInt() / 100.0)
             else -> FixedQuota(journalist, repositoryDirectory, tracker, displaySizeToBytesCount(quota))
-        }
+        }.also { tracker.restore() }
     }
 
     override val settingsType: Class<FileSystemStorageProviderSettings> =

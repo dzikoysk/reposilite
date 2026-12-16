@@ -36,11 +36,11 @@ internal class UsageTracker(
     private val failureFacade: FailureFacade,
 ) {
 
-    private var bytes: Long? = restore()
+    private var bytes: Long? = null
 
-    private fun restore(): Long? =
-        runCatching {
-            if (counter.notExists()) return null
+    fun restore() {
+        bytes = runCatching {
+            if (counter.notExists()) return@runCatching null
 
             // A saved count is valid for one startup only.
             try {
@@ -51,6 +51,7 @@ internal class UsageTracker(
         }
             .onFailure { failureFacade.throwException("Cannot restore usage for $root", it) }
             .getOrNull()
+    }
 
     fun save() {
         val usage = bytes ?: return
