@@ -136,7 +136,12 @@ data class MirroredRepositorySettings(
         _This should only ever be turned on in conjunction with the store option or with a secondary mirror host that has this option turned off.<br/>
         If you are looking to hide this mirror from unauthenticated connections, please use repository visibility options instead._
     """)
-    val authenticatedFetchingOnly: Boolean = false
+    val authenticatedFetchingOnly: Boolean = false,
+    @get:Doc(title = "Stream While Caching", description = """
+        Serve artifacts before the cache write finishes. Requires filesystem storage and remote mirrors that all enable Store and Stream While Caching.
+        Maven metadata still waits for the cache write.
+    """)
+    val streamWhileCaching: Boolean = false,
 ) : SharedSettings
 
 @Doc(title = "Mirror Credentials", description = "The authorization credentials used to access mirrored repository.")

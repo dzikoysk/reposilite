@@ -28,6 +28,8 @@ import com.reposilite.shared.toErrorResponse
 import com.reposilite.status.FailureFacade
 import com.reposilite.storage.api.FileDetails
 import com.reposilite.storage.api.Location
+import com.reposilite.storage.filesystem.FileSystemStorageProvider
+import com.reposilite.storage.filesystem.GrowingCacheFile
 import com.reposilite.token.AccessTokenIdentifier
 import io.javalin.http.HttpStatus.BAD_GATEWAY
 import panda.std.Blank
@@ -65,6 +67,22 @@ internal class MirrorService(
     )
 
     private val inFlightFetches = ConcurrentHashMap<FetchKey, CompletableFuture<MirrorResolution<Unit>>>()
+
+    private data class StreamingKey(val fetch: FetchKey, val hosts: List<MirrorHost>)
+
+    private class StreamingFetch {
+        val staging = GrowingCacheFile()
+        val ready = CompletableFuture<MirrorHost?>()
+        val result = CompletableFuture<MirrorResolution<Unit>>()
+
+        fun finish(outcome: MirrorResolution<Unit>) {
+            staging.finish((outcome as? MirrorResolution.Failed)?.error?.message)
+            result.complete(outcome)
+            ready.complete(null)
+        }
+    }
+
+    private val streamingFetches = ConcurrentHashMap<StreamingKey, StreamingFetch>()
 
     fun shouldPrioritizeMirrorRepository(repository: Repository, gav: Location): Boolean =
         when {
@@ -113,6 +131,14 @@ internal class MirrorService(
             authenticated = accessToken != null,
         )
 
+        val storage = repository.storageProvider
+        if (storage is FileSystemStorageProvider &&
+            !gav.isResolutionMetadata() && !gav.getSimpleName().contains(METADATA_FILE) &&
+            hosts.all { it.configuration.streamWhileCaching && it.client !is RepositoryLoopbackClient }
+        ) {
+            return streamAndCache(repository, gav, accessToken, storage, StreamingKey(key, hosts))
+        }
+
         val future = inFlightFetches.computeIfAbsent(key) {
             try {
                 CompletableFuture.supplyAsync({
@@ -135,6 +161,58 @@ internal class MirrorService(
             .openLocal(repository, gav)
     }
 
+    private fun streamAndCache(
+        repository: Repository,
+        gav: Location,
+        accessToken: AccessTokenIdentifier?,
+        storage: FileSystemStorageProvider,
+        key: StreamingKey,
+    ): MirrorResolution<InputStream> {
+        val fetch = streamingFetches[key] ?: startStreamingFetch(repository, gav, accessToken, storage, key)
+        val mirror = fetch.ready.join()
+        if (mirror != null) {
+            fetch.staging.open()?.let { return MirrorResolution.Resolved(it, mirror) }
+        }
+        return fetch.result.join().openLocal(repository, gav)
+    }
+
+    private fun startStreamingFetch(
+        repository: Repository,
+        gav: Location,
+        accessToken: AccessTokenIdentifier?,
+        storage: FileSystemStorageProvider,
+        key: StreamingKey,
+    ): StreamingFetch {
+        val fetch = StreamingFetch()
+        streamingFetches.putIfAbsent(key, fetch)?.let { return it }
+
+        fun finish(outcome: MirrorResolution<Unit>) {
+            fetch.finish(outcome)
+            streamingFetches.remove(key, fetch)
+            if (outcome is MirrorResolution.Failed && outcome.source == MirrorFailureSource.LOCAL && fetch.ready.getNow(null) != null) {
+                logger.warn("MirrorService | Failed to cache streamed artifact '${repository.name}/$gav': ${outcome.error.message}")
+            }
+        }
+
+        try {
+            ioService.execute {
+                val outcome = try {
+                    fetchAndStoreFromRemoteHosts(repository, gav, accessToken, key.hosts) { data, mirror ->
+                        storage.putStreamingFile(gav, data, fetch.staging) { fetch.ready.complete(mirror) }
+                    }
+                } catch (failure: Throwable) {
+                    failureFacade.throwException("Streaming mirror fetch ${repository.name}/$gav", failure)
+                    MirrorResolution.Failed(internalServer("Streaming mirror fetch failed"), MirrorFailureSource.LOCAL)
+                }
+                finish(outcome)
+            }
+        } catch (rejected: RejectedExecutionException) {
+            failureFacade.throwException("Streaming mirror fetch ${repository.name}/$gav", rejected)
+            finish(MirrorResolution.Failed(internalServer("Streaming mirror fetch rejected"), MirrorFailureSource.LOCAL))
+        }
+        return fetch
+    }
+
     private fun MirrorResolution<Unit>.openLocal(repository: Repository, gav: Location): MirrorResolution<InputStream> =
         when (this) {
             is MirrorResolution.Resolved -> repository.storageProvider.getFile(gav).fold(
@@ -147,11 +225,7 @@ internal class MirrorService(
         }
 
     private fun fetchFromRemoteHosts(repository: Repository, gav: Location, accessToken: AccessTokenIdentifier?, hosts: List<MirrorHost>): MirrorResolution<InputStream> =
-        searchInRemoteRepositories(repository, gav, accessToken, hosts) { (host, config, client) ->
-            client
-                .get(uriFor(host, gav), config.authorization, config.connectTimeout, config.readTimeout)
-                .mapErr { error -> error.updateMessage { "$host: $it" } }
-        }.let { remote ->
+        requestRemoteFile(repository, gav, accessToken, hosts).let { remote ->
             when {
                 remote is MirrorResolution.Resolved && remote.mirror.configuration.store ->
                     storeRemote(remote, gav) { storeFile(repository, gav, it) }
@@ -159,18 +233,27 @@ internal class MirrorService(
             }
         }
 
-    private fun fetchAndStoreFromRemoteHosts(repository: Repository, gav: Location, accessToken: AccessTokenIdentifier?, hosts: List<MirrorHost>): MirrorResolution<Unit> =
-        searchInRemoteRepositories(repository, gav, accessToken, hosts) { (host, config, client) ->
-            client
-                .get(uriFor(host, gav), config.authorization, config.connectTimeout, config.readTimeout)
-                .mapErr { error -> error.updateMessage { "$host: $it" } }
-        }.let { remote ->
+    private fun fetchAndStoreFromRemoteHosts(
+        repository: Repository,
+        gav: Location,
+        accessToken: AccessTokenIdentifier?,
+        hosts: List<MirrorHost>,
+        store: (InputStream, MirrorHost) -> Result<Unit, ErrorResponse> = { data, _ -> repository.storageProvider.putFile(gav, data) },
+    ): MirrorResolution<Unit> =
+        requestRemoteFile(repository, gav, accessToken, hosts).let { remote ->
             when (remote) {
-                is MirrorResolution.Resolved -> storeRemote(remote, gav) { repository.storageProvider.putFile(gav, it) }
+                is MirrorResolution.Resolved -> storeRemote(remote, gav) { store(it, remote.mirror) }
                 is MirrorResolution.Failed -> remote
                 MirrorResolution.NotFound -> MirrorResolution.NotFound
                 MirrorResolution.NoEligibleHosts -> MirrorResolution.NoEligibleHosts
             }
+        }
+
+    private fun requestRemoteFile(repository: Repository, gav: Location, accessToken: AccessTokenIdentifier?, hosts: List<MirrorHost>): MirrorResolution<InputStream> =
+        searchInRemoteRepositories(repository, gav, accessToken, hosts) { (host, config, client) ->
+            client
+                .get(uriFor(host, gav), config.authorization, config.connectTimeout, config.readTimeout)
+                .mapErr { error -> error.updateMessage { "$host: $it" } }
         }
 
     private fun uriFor(host: String, gav: Location): String =
