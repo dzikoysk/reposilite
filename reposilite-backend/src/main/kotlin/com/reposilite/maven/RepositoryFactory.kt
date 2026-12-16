@@ -25,6 +25,7 @@ import com.reposilite.shared.http.RemoteClientProvider
 import com.reposilite.shared.http.createHttpProxy
 import com.reposilite.status.FailureFacade
 import com.reposilite.storage.StorageFacade
+import com.reposilite.storage.StreamingStorageProvider
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -61,6 +62,12 @@ internal class RepositoryFactory(
             ?: throw IllegalArgumentException("Unknown storage provider '${configuration.storageProvider.type}'")
 
         return try {
+            if (mirrorHosts.any { it.configuration.streamWhileCaching } &&
+                (storageProvider !is StreamingStorageProvider ||
+                    mirrorHosts.any { !it.configuration.store || !it.configuration.streamWhileCaching || it.client is RepositoryLoopbackClient })
+            ) {
+                journalist.logger.warn("Repository '${configuration.id}' | streamWhileCaching requires streaming storage and remote mirrors with both store and streamWhileCaching enabled; using the standard mirror path")
+            }
             Repository(
                 identity = identity,
                 visibility = configuration.visibility,
