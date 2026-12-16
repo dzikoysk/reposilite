@@ -31,6 +31,7 @@ import com.reposilite.repository.api.RepositoryVisibility
 import com.reposilite.repository.api.RepositoryVisibility.HIDDEN
 import com.reposilite.repository.api.RepositoryVisibility.PRIVATE
 import com.reposilite.repository.api.RepositoryVisibility.PUBLIC
+import com.reposilite.storage.api.DirectoryInfo
 import com.reposilite.storage.api.FileType.FILE
 import com.reposilite.storage.api.toLocation
 import com.reposilite.token.RoutePermission.READ
@@ -61,6 +62,9 @@ internal class MavenFacadeTest : MavenSpecification() {
         )),
         RepositorySettings("PROXIED-LOOPBACK", visibility = PUBLIC, proxied = mutableListOf(
             MirroredRepositorySettings(reference = "PROXIED")
+        )),
+        RepositorySettings("PROXIED-LOOPBACK-STORED", visibility = PUBLIC, proxied = mutableListOf(
+            MirroredRepositorySettings(reference = "PROXIED", store = true)
         )),
         RepositorySettings("PROXIED-PULL-AUTHED", visibility = HIDDEN, proxied = mutableListOf(
             MirroredRepositorySettings(reference = REMOTE_REPOSITORY, store = true, authorization = REMOTE_AUTH, authenticatedFetchingOnly = true),
@@ -97,7 +101,7 @@ internal class MavenFacadeTest : MavenSpecification() {
             var availableRepositories = findRepositories(UNAUTHORIZED)
 
             // then: response contains only public repositories
-            assertThat(availableRepositories).isEqualTo(listOf(PUBLIC.name, "PROXIED", "PROXIED-LOOPBACK"))
+            assertThat(availableRepositories).isEqualTo(listOf(PUBLIC.name, "PROXIED", "PROXIED-LOOPBACK", "PROXIED-LOOPBACK-STORED"))
 
             // given: a token with access to private repository
             val accessToken = createAccessToken("name", "secret", PRIVATE.name, "gav", WRITE)
@@ -106,7 +110,7 @@ internal class MavenFacadeTest : MavenSpecification() {
             availableRepositories = findRepositories(accessToken)
 
             // then: response contains authorized repositories
-            assertThat(availableRepositories).isEqualTo(listOf(PRIVATE.name, PUBLIC.name, "PROXIED", "PROXIED-LOOPBACK"))
+            assertThat(availableRepositories).isEqualTo(listOf(PRIVATE.name, PUBLIC.name, "PROXIED", "PROXIED-LOOPBACK", "PROXIED-LOOPBACK-STORED"))
         }
 
         @ParameterizedTest
@@ -455,6 +459,45 @@ internal class MavenFacadeTest : MavenSpecification() {
             // then: the file has been properly proxied
             val (_, data) = assertOk(response)
             assertThat(data.readBytes().decodeToString()).isEqualTo(REMOTE_CONTENT)
+        }
+
+        @Test
+        fun `should not browse directory from local loopback repository`() {
+            // given: a directory available only in the source repository
+            addFileToRepository(FileSpec("PROXIED", "/loopback/file.pom", "local content"))
+
+            // when: the directory is requested through a non-storing local mirror
+            val response = mavenFacade.findDetails(
+                LookupRequest(UNAUTHORIZED, "PROXIED-LOOPBACK", "loopback".toLocation())
+            )
+
+            // then: the source directory is not exposed
+            assertError(response)
+            assertThat(response.error.status).isEqualTo(404)
+        }
+
+        @Test
+        fun `should browse only cached directory from stored local loopback repository`() {
+            // given: a directory available only in the source repository
+            addFileToRepository(FileSpec("PROXIED", "/stored-loopback/file.pom", "local content"))
+            val directoryRequest = LookupRequest(UNAUTHORIZED, "PROXIED-LOOPBACK-STORED", "stored-loopback".toLocation())
+            val fileRequest = directoryRequest.copy(gav = "stored-loopback/file.pom".toLocation())
+
+            // when: the directory is requested before its file is cached
+            val uncachedDirectory = mavenFacade.findDetails(directoryRequest)
+
+            // then: the source directory is not exposed
+            assertError(uncachedDirectory)
+            assertThat(uncachedDirectory.error.status).isEqualTo(404)
+
+            // when: the exact file is requested and then its directory is browsed
+            val (_, content) = assertOk(mavenFacade.findFile(fileRequest))
+            val cachedDirectory = assertOk(mavenFacade.findDetails(directoryRequest))
+
+            // then: the file is stored locally and becomes browsable
+            assertThat(content.use { it.readBytes().decodeToString() }).isEqualTo("local content")
+            assertThat(cachedDirectory).isInstanceOf(DirectoryInfo::class.java)
+            assertThat((cachedDirectory as DirectoryInfo).files.map { it.name }).containsExactly("file.pom")
         }
 
         @Test
