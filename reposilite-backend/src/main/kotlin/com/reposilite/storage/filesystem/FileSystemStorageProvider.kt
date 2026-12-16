@@ -27,7 +27,7 @@ import com.reposilite.shared.stream.contentLength
 import com.reposilite.shared.toErrorResponse
 import com.reposilite.shared.toErrorResult
 import com.reposilite.storage.FilesComparator
-import com.reposilite.storage.StorageProvider
+import com.reposilite.storage.StreamingStorageProvider
 import com.reposilite.storage.VersionComparator
 import com.reposilite.storage.api.DirectoryInfo
 import com.reposilite.storage.api.DocumentInfo
@@ -82,7 +82,7 @@ abstract class FileSystemStorageProvider protected constructor(
     val journalist: Journalist,
     val rootDirectory: Path,
     private val filePermissions: Set<PosixFilePermission>,
-) : StorageProvider {
+) : StreamingStorageProvider {
 
     private enum class LockMode {
         READ,
@@ -139,13 +139,21 @@ abstract class FileSystemStorageProvider protected constructor(
     override fun putFile(location: Location, inputStream: InputStream): Result<Unit, ErrorResponse> =
         putFile(location, inputStream, null) {}
 
-    internal fun putStreamingFile(
+    override fun putStreamingFile(
         location: Location,
-        inputStream: InputStream,
-        staging: GrowingCacheFile,
-        onStaged: () -> Unit,
-    ): Result<Unit, ErrorResponse> =
-        putFile(location, inputStream, staging, onStaged)
+        source: InputStream,
+        onReadable: (open: () -> InputStream?) -> Unit,
+    ): Result<Unit, ErrorResponse> {
+        val staging = GrowingCacheFile()
+        return try {
+            putFile(location, source, staging) { onReadable(staging::open) }
+                .peek { staging.finish(null) }
+                .onError { staging.finish(it.message) }
+        } catch (failure: Throwable) {
+            staging.finish(failure.message ?: "Cache write failed")
+            throw failure
+        }
+    }
 
     private fun putFile(
         location: Location,
@@ -154,7 +162,7 @@ abstract class FileSystemStorageProvider protected constructor(
         onStaged: () -> Unit,
     ): Result<Unit, ErrorResponse> =
         inputStream.use { data ->
-            canHold(0)
+            canHold(if (staging == null) 0L else data.contentLength.coerceAtLeast(0L))
                 .mapErr { INSUFFICIENT_STORAGE.toErrorResponse("Not enough storage space available: ${it.message}") }
                 .flatMap { limit -> location.resolveWithRootDirectory().map { limit to it } }
                 .peek { (_, file) -> file.createParentDirectories() }

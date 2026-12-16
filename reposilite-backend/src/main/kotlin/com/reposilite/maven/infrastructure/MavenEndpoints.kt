@@ -19,12 +19,14 @@ package com.reposilite.maven.infrastructure
 import com.reposilite.frontend.FrontendFacade
 import com.reposilite.maven.MavenFacade
 import com.reposilite.maven.Repository
+import com.reposilite.maven.StreamingArtifact
 import com.reposilite.maven.api.DeleteRequest
 import com.reposilite.maven.api.DeployRequest
 import com.reposilite.maven.api.LookupRequest
 import com.reposilite.repository.infrastructure.createDirectoryIndexPage
 import com.reposilite.shared.ContextDsl
 import com.reposilite.shared.ErrorResponse
+import com.reposilite.shared.extensions.abortCommittedResponseOnReadFailure
 import com.reposilite.shared.extensions.attachmentHeaders
 import com.reposilite.shared.extensions.uri
 import com.reposilite.shared.stream.contentLength
@@ -111,8 +113,13 @@ internal class MavenEndpoints(
                     when (ctx.method()) {
                         HEAD_METHOD -> details.contentLength.asSuccess()
                         else -> mavenFacade.findData(request).map { data ->
-                            ctx.result(data)
-                            data.contentLength
+                            if (data is StreamingArtifact) {
+                                ctx.result(ctx.abortCommittedResponseOnReadFailure(data))
+                                data.length
+                            } else {
+                                ctx.result(data)
+                                data.contentLength
+                            }
                         }
                     }.map { contentLength ->
                         ctx.attachmentHeaders(

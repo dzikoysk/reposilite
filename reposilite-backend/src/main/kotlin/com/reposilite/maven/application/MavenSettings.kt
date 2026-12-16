@@ -138,8 +138,9 @@ data class MirroredRepositorySettings(
     """)
     val authenticatedFetchingOnly: Boolean = false,
     @get:Doc(title = "Stream While Caching", description = """
-        Serve artifacts before the cache write finishes. Requires filesystem storage and remote mirrors that all enable Store and Stream While Caching.
-        Maven metadata still waits for the cache write.
+        Serve artifacts before the cache write finishes. Requires a storage provider that supports streaming writes (filesystem) and remote mirrors that all enable Store and Stream While Caching.
+        Maven metadata (including its checksums), POMs, Gradle .module files, and Ivy descriptors still wait for the cache write.
+        After the response headers are sent, an upstream or storage failure ends the transfer instead of returning a new HTTP status (such as 502 or 507).
     """)
     val streamWhileCaching: Boolean = false,
 ) : SharedSettings
