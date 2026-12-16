@@ -42,6 +42,7 @@ const categories = [
       'caddy',
       'apache',
       'systemd',
+      'selinux',
       'archlinux',
       'nixos',
       'cloudflare',
