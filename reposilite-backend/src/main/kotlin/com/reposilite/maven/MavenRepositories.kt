@@ -27,7 +27,6 @@ import com.reposilite.statistics.StatisticsFacade
 import com.reposilite.status.FailureFacade
 import com.reposilite.storage.StorageFacade
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicReference
 import panda.std.reactive.Reference
 
 internal class MavenRepositories(
@@ -55,12 +54,14 @@ internal class MavenRepositories(
         extensions = extensions
     )
 
-    private val repositories = AtomicReference(createRepositories(repositoriesSource.get()))
+    private var repositories = createRepositories(repositoriesSource.get())
 
     init {
         repositoriesSource.subscribe { settings ->
-            repositories.get().values.forEach { it.shutdown() }
-            repositories.set(createRepositories(settings))
+            synchronized(this) {
+                repositories.values.forEach { it.shutdown() }
+                repositories = createRepositories(settings)
+            }
         }
     }
 
@@ -95,10 +96,12 @@ internal class MavenRepositories(
             .associateBy { it.name }
     }
 
+    @Synchronized
     fun getRepository(name: String): Repository? =
-        repositories.get()[name]
+        repositories[name]
 
+    @Synchronized
     fun getRepositories(): Collection<Repository> =
-        repositories.get().values
+        repositories.values
 
 }

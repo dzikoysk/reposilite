@@ -23,6 +23,7 @@ import com.reposilite.status.FailureFacade
 import com.reposilite.storage.api.toLocation
 import com.reposilite.storage.filesystem.FileSystemStorageProvider
 import com.reposilite.storage.filesystem.FileSystemStorageProviderSettings
+import com.reposilite.storage.filesystem.NoQuota
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
@@ -33,6 +34,7 @@ import panda.std.ResultAssertions.assertOk
 import java.io.File
 import java.io.InputStream
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -137,6 +139,28 @@ internal class FileSystemStorageProviderIntegrationTest : StorageProviderIntegra
         }
 
         @Test
+        fun `should recheck quota when another upload finishes while waiting for a writer lock`() {
+            // given: a replacement waiting for an existing reader to close
+            val file = "first.jar".toLocation()
+            val payload = ByteArray(600 * 1024)
+            assertOk(storageProvider.putFile(file, "a".byteInputStream()))
+            val replacement = FutureTask { storageProvider.putFile(file, payload.inputStream()) }
+
+            // when: a different upload consumes the remaining space
+            assertOk(storageProvider.getFile(file)).use {
+                val writer = thread(isDaemon = true) { replacement.run() }
+                awaitTerminalOrParked(writer)
+                val second = FutureTask { storageProvider.putFile("second.jar".toLocation(), payload.inputStream()) }
+                thread(isDaemon = true) { second.run() }
+                assertOk(second.get(SAFETY_TIMEOUT_MS, TimeUnit.MILLISECONDS))
+            }
+
+            // then: only the second upload fits
+            assertThat(assertError(replacement.get(SAFETY_TIMEOUT_MS, TimeUnit.MILLISECONDS)).status).isEqualTo(507)
+            assertThat(assertOk(storageProvider.usage())).isEqualTo(payload.size + 1L)
+        }
+
+        @Test
         fun `should reject upload exceeding quota when the stream reports zero available bytes`() {
             // given: a payload larger than the configured 1 MB quota whose available() always returns 0
             val payload = ByteArray(2 * 1024 * 1024) { 'a'.code.toByte() }
@@ -166,11 +190,9 @@ internal class FileSystemStorageProviderIntegrationTest : StorageProviderIntegra
         }
 
         @Test
-        fun `should reject an upload meaningfully over the quota boundary`() {
-            // given: a payload comfortably above the configured 1 MB. Note: an exact `maxSize + 1`
-            // payload currently passes due to a one-byte slack inherited from `usage()` returning -1
-            // for the storage root — see docs/follow-ups/QUOTA_REDESIGN.md.
-            val payload = ByteArray(2 * 1024 * 1024) { 'a'.code.toByte() }
+        fun `should reject an upload one byte over the quota boundary`() {
+            // given: one byte beyond the configured 1 MB
+            val payload = ByteArray(1024 * 1024 + 1)
 
             // when: the upload is attempted
             val response = storageProvider.putFile("/over.jar".toLocation(), payload.inputStream())
@@ -191,6 +213,43 @@ internal class FileSystemStorageProviderIntegrationTest : StorageProviderIntegra
                 }
             }
             error("Thread did not park or terminate, last state was ${thread.state}")
+        }
+
+    }
+
+    @Nested
+    inner class NoQuotaTests {
+
+        @BeforeEach
+        fun setup() {
+            val logger = InMemoryLogger()
+            val failureFacade = FailureFacade(logger)
+            val storageFacade = StorageFacade()
+
+            this@FileSystemStorageProviderIntegrationTest.storageProvider = storageFacade.createStorageProvider(
+                journalist = logger,
+                failureFacade = failureFacade,
+                workingDirectory = rootDirectory.toPath(),
+                repository = "test-noquota",
+                storageSettings = FileSystemStorageProviderSettings(quota = null)
+            )!!
+        }
+
+        @Test
+        fun `should report -1 usage when no quota is configured`() {
+            assertThat(assertOk(storageProvider.usage())).isEqualTo(-1L)
+        }
+
+        @Test
+        fun `should accept large upload when no quota is configured`() {
+            val payload = ByteArray(10 * 1024 * 1024) { 'b'.code.toByte() }
+            val response = storageProvider.putFile("/large.jar".toLocation(), payload.inputStream())
+            assertOk(response)
+        }
+
+        @Test
+        fun `should create NoQuota provider`() {
+            assertThat(storageProvider).isInstanceOf(NoQuota::class.java)
         }
 
     }
