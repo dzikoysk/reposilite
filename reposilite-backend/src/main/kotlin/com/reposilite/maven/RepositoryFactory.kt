@@ -20,26 +20,22 @@ import com.reposilite.auth.AuthenticationFacade
 import com.reposilite.journalist.Journalist
 import com.reposilite.maven.application.MirroredRepositorySettings
 import com.reposilite.maven.application.RepositorySettings
+import com.reposilite.repository.RepositoryLoader
 import com.reposilite.repository.api.RepositoryIdentity
 import com.reposilite.shared.http.RemoteClientProvider
 import com.reposilite.shared.http.createHttpProxy
 import com.reposilite.status.FailureFacade
-import com.reposilite.storage.StorageFacade
-import java.nio.file.Path
-import java.nio.file.Paths
+import panda.std.reactive.Reference
 
 internal class RepositoryFactory(
     private val journalist: Journalist,
-    private val workingDirectory: Path,
     private val authenticationFacade: AuthenticationFacade,
     private val remoteClientProvider: RemoteClientProvider,
     private val repositoryService: RepositoryService,
     private val failureFacade: FailureFacade,
-    private val storageFacade: StorageFacade,
-    private val repositoriesNames: Collection<String>,
+    private val loader: RepositoryLoader,
+    private val repositoriesSource: Reference<List<RepositorySettings>>,
 ) {
-
-    private val repositoriesDirectory = Paths.get("repositories")
 
     fun createRepository(identity: RepositoryIdentity, configuration: RepositorySettings): Repository {
         val resolutionCacheMissTtl = when {
@@ -50,15 +46,7 @@ internal class RepositoryFactory(
             }
         }
         val mirrorHosts = configuration.proxied.mapNotNull { createMirroredHostConfiguration(it) }
-        val storageProvider = storageFacade
-            .createStorageProvider(
-                journalist = journalist,
-                failureFacade = failureFacade,
-                workingDirectory = workingDirectory.resolve(repositoriesDirectory),
-                repository = identity.name,
-                storageSettings = configuration.storageProvider,
-            )
-            ?: throw IllegalArgumentException("Unknown storage provider '${configuration.storageProvider.type}'")
+        val storageProvider = loader.openStorage(identity, configuration.storageProvider)
 
         return try {
             Repository(
@@ -94,7 +82,7 @@ internal class RepositoryFactory(
         }
 
         val remoteClient = when {
-            repositoriesNames.contains(host) ->
+            repositoriesSource.get().any { it.id == host } ->
                 RepositoryLoopbackClient(
                     authenticationFacade = authenticationFacade,
                     repositoryService = repositoryService,
