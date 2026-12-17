@@ -62,6 +62,7 @@ const categories = [
     content: [
       'gradle',
       'maven',
+      'npm',
       'sbt',
       'github',
       'ivy'
