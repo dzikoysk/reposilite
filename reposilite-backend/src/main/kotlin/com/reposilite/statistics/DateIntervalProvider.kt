@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,6 +24,11 @@ import com.reposilite.statistics.api.ResolvedRequestsInterval.YEARLY
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
+import java.time.temporal.ChronoUnit.DAYS
+import java.time.temporal.ChronoUnit.MONTHS
+import java.time.temporal.ChronoUnit.WEEKS
+import java.time.temporal.ChronoUnit.YEARS
 import java.time.temporal.TemporalAdjusters
 import java.time.temporal.WeekFields
 import java.util.Locale
@@ -35,18 +40,35 @@ fun createDateIntervalProvider(mode: ResolvedRequestsInterval): DateIntervalProv
     YEARLY -> YearlyDateIntervalProvider
 }
 
+private val ResolvedRequestsInterval.unit: ChronoUnit
+    get() = when (this) {
+        DAILY -> DAYS
+        WEEKLY -> WEEKS
+        MONTHLY -> MONTHS
+        YEARLY -> YEARS
+    }
+
 sealed interface DateIntervalProvider {
 
-    fun createDate(): LocalDate
+    val interval: ResolvedRequestsInterval
+
+    fun createDate(date: LocalDate = LocalDate.now()): LocalDate
 
     fun createTimeSeries(): List<LocalDate>
+
+    fun createTimeSeries(from: LocalDate, to: LocalDate): List<LocalDate> =
+        generateSequence(createDate(to)) { it.minus(1, interval.unit) }
+            .takeWhile { it >= from }
+            .toList()
 
 }
 
 internal object DailyDateIntervalProvider : DateIntervalProvider {
 
-    override fun createDate(): LocalDate =
-        LocalDate.now()
+    override val interval = DAILY
+
+    override fun createDate(date: LocalDate): LocalDate =
+        date
 
     override fun createTimeSeries(): List<LocalDate> =
         (0..364).map { createDate().minusDays(it.toLong()) }
@@ -55,10 +77,12 @@ internal object DailyDateIntervalProvider : DateIntervalProvider {
 
 internal object WeeklyDateIntervalProvider : DateIntervalProvider {
 
+    override val interval = WEEKLY
+
     private val firstDayOfWeek = WeekFields.of(Locale.getDefault()).firstDayOfWeek
 
-    override fun createDate(): LocalDate =
-        LocalDate.now().with(TemporalAdjusters.previousOrSame(firstDayOfWeek))
+    override fun createDate(date: LocalDate): LocalDate =
+        date.with(TemporalAdjusters.previousOrSame(firstDayOfWeek))
 
     override fun createTimeSeries(): List<LocalDate> =
         (0..51).map { createDate().minusWeeks(it.toLong()) }
@@ -67,8 +91,10 @@ internal object WeeklyDateIntervalProvider : DateIntervalProvider {
 
 internal object MonthlyDateIntervalProvider : DateIntervalProvider {
 
-    override fun createDate(): LocalDate =
-        LocalDate.now().with(TemporalAdjusters.firstDayOfMonth())
+    override val interval = MONTHLY
+
+    override fun createDate(date: LocalDate): LocalDate =
+        date.with(TemporalAdjusters.firstDayOfMonth())
 
     override fun createTimeSeries(): List<LocalDate> =
         (0..11).map { createDate().minusMonths(it.toLong()) }
@@ -77,8 +103,10 @@ internal object MonthlyDateIntervalProvider : DateIntervalProvider {
 
 internal object YearlyDateIntervalProvider : DateIntervalProvider {
 
-    override fun createDate(): LocalDate =
-        LocalDate.now().with(TemporalAdjusters.firstDayOfYear())
+    override val interval = YEARLY
+
+    override fun createDate(date: LocalDate): LocalDate =
+        date.with(TemporalAdjusters.firstDayOfYear())
 
     override fun createTimeSeries(): List<LocalDate> =
         listOf(createDate())

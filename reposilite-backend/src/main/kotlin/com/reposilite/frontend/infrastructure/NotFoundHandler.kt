@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -28,7 +28,13 @@ internal class NotFoundHandler(private val frontendFacade: FrontendFacade) : Han
     // It does not support async handlers
     private val defaultNotFoundHandler: (Context) -> Unit = { ctx ->
         if (ctx.resultInputStream() == null) {
-            ctx.html(frontendFacade.createNotFoundPage(ctx.req().requestURI, ""))
+            ctx.html(
+                frontendFacade.createNotFoundPage(
+                    originUri = ctx.req().requestURI,
+                    details = "",
+                    forwardedPrefix = ctx.header(frontendFacade.forwardedPrefixHeader.get()),
+                ),
+            )
             ctx.status(NOT_FOUND)
         }
     }

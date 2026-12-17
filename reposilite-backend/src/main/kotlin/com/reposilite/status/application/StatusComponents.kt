@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,16 +17,18 @@
 package com.reposilite.status.application
 
 import com.reposilite.plugin.api.PluginComponents
+import com.reposilite.shared.http.RemoteClientProvider
 import com.reposilite.status.FailureFacade
 import com.reposilite.status.StatusFacade
-import panda.std.reactive.Reference
+import com.reposilite.status.api.ResourcePools
 
 class StatusComponents(
     private val testEnv: Boolean,
     private val failureFacade: FailureFacade,
+    private val remoteClientProvider: RemoteClientProvider,
     private val remoteVersionEndpoint: String,
     private val statusSupplier: () -> Boolean,
-    private val maxThreads: Reference<Int>
+    private val resourcePools: () -> ResourcePools
 ) : PluginComponents {
 
     fun statusFacade(): StatusFacade =
@@ -34,8 +36,9 @@ class StatusComponents(
             testEnv = testEnv,
             status = statusSupplier,
             remoteVersionUrl = remoteVersionEndpoint,
+            remoteClientProvider = remoteClientProvider,
             failureFacade = failureFacade,
-            maxThreads = maxThreads
+            resourcePools = resourcePools
         )
 
 }

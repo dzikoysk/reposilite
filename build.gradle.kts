@@ -1,3 +1,5 @@
+import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+import org.gradle.api.file.DuplicatesStrategy
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.api.tasks.testing.logging.TestLogEvent
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -5,7 +7,7 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -25,10 +27,11 @@ plugins {
     application
     `maven-publish`
 
-    val kotlinVersion = "2.4.0"
+    val kotlinVersion = "2.4.21"
     kotlin("jvm") version kotlinVersion
     kotlin("kapt") version kotlinVersion
 
+    id("com.gradleup.shadow") version "9.6.1" apply false
     id("pl.allegro.tech.build.axion-release")
 }
 
@@ -118,7 +121,35 @@ allprojects {
 subprojects {
     apply(plugin = "maven-publish")
 
+    pluginManager.withPlugin("com.gradleup.shadow") {
+        val shadowJar = tasks.named<ShadowJar>("shadowJar")
+        val verifyShadowJarServices = tasks.register<VerifyMergedServiceFiles>("verifyShadowJarServices") {
+            group = "verification"
+            description = "Verifies that the shaded JAR contains all service providers from its inputs."
+            dependsOn(shadowJar)
+
+            archiveFile.set(shadowJar.flatMap { task -> task.archiveFile })
+            serviceSources.from(sourceSets.main.get().output)
+            serviceSources.from(configurations.named("runtimeClasspath"))
+        }
+
+        shadowJar.configure {
+            duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+            mergeServiceFiles()
+
+            // Shadow filters duplicate service descriptors before merging them unless they explicitly opt into inclusion.
+            // ~ https://github.com/dzikoysk/reposilite/issues/2708
+            filesMatching("META-INF/services/**") {
+                duplicatesStrategy = DuplicatesStrategy.INCLUDE
+            }
+
+            finalizedBy(verifyShadowJarServices)
+        }
+    }
+
     dependencies {
+        testImplementation(platform("com.fasterxml.jackson:jackson-bom:2.23.0"))
+
         // Capped at 4.6.0: unirest-modules-jackson 4.7.0+ migrated to Jackson 3 (tools.jackson.*); we're pinned to Jackson 2.x.
         val unirest = "4.6.0"
         testImplementation("com.konghq:unirest-java-core:$unirest")
@@ -127,12 +158,12 @@ subprojects {
         val assertJ = "4.0.0-M1"
         testImplementation("org.assertj:assertj-core:$assertJ")
 
-        val junit = "6.1.0"
+        val junit = "6.1.3"
         testImplementation("org.junit.jupiter:junit-jupiter-params:$junit")
         testImplementation("org.junit.jupiter:junit-jupiter-api:$junit")
         testImplementation("org.junit.jupiter:junit-jupiter-engine:$junit")
 
-        val junitPlatform = "6.1.0"
+        val junitPlatform = "6.1.3"
         testRuntimeOnly("org.junit.platform:junit-platform-launcher:$junitPlatform")
     }
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -16,9 +16,6 @@
 
 package com.reposilite.maven
 
-import com.reposilite.maven.RepositoryVisibility.HIDDEN
-import com.reposilite.maven.RepositoryVisibility.PRIVATE
-import com.reposilite.maven.RepositoryVisibility.PUBLIC
 import com.reposilite.maven.api.Checksum
 import com.reposilite.maven.api.DeleteRequest
 import com.reposilite.maven.api.DeployRequest
@@ -30,6 +27,11 @@ import com.reposilite.maven.api.VersionLookupRequest
 import com.reposilite.maven.application.MirroredRepositorySettings
 import com.reposilite.maven.application.RepositorySettings
 import com.reposilite.maven.specification.MavenSpecification
+import com.reposilite.repository.api.RepositoryVisibility
+import com.reposilite.repository.api.RepositoryVisibility.HIDDEN
+import com.reposilite.repository.api.RepositoryVisibility.PRIVATE
+import com.reposilite.repository.api.RepositoryVisibility.PUBLIC
+import com.reposilite.storage.api.DirectoryInfo
 import com.reposilite.storage.api.FileType.FILE
 import com.reposilite.storage.api.toLocation
 import com.reposilite.token.RoutePermission.READ
@@ -61,8 +63,32 @@ internal class MavenFacadeTest : MavenSpecification() {
         RepositorySettings("PROXIED-LOOPBACK", visibility = PUBLIC, proxied = mutableListOf(
             MirroredRepositorySettings(reference = "PROXIED")
         )),
+        RepositorySettings("PROXIED-LOOPBACK-STORED", visibility = PUBLIC, proxied = mutableListOf(
+            MirroredRepositorySettings(reference = "PROXIED", store = true)
+        )),
         RepositorySettings("PROXIED-PULL-AUTHED", visibility = HIDDEN, proxied = mutableListOf(
             MirroredRepositorySettings(reference = REMOTE_REPOSITORY, store = true, authorization = REMOTE_AUTH, authenticatedFetchingOnly = true),
+        )),
+        RepositorySettings("PROXIED-DEFAULT-EXTENSIONS", visibility = HIDDEN, proxied = mutableListOf(
+            MirroredRepositorySettings(reference = REMOTE_REPOSITORY, store = true, authorization = REMOTE_AUTH)
+        )),
+        RepositorySettings("PROXIED-ALL-EXTENSIONS", visibility = HIDDEN, proxied = mutableListOf(
+            MirroredRepositorySettings(reference = REMOTE_REPOSITORY, store = true, authorization = REMOTE_AUTH, allowedExtensions = emptyList())
+        )),
+        RepositorySettings("PROXIED-BLANK-EXTENSIONS", visibility = HIDDEN, proxied = mutableListOf(
+            MirroredRepositorySettings(reference = REMOTE_REPOSITORY, store = true, authorization = REMOTE_AUTH, allowedExtensions = listOf(""))
+        )),
+        RepositorySettings("PROXIED-BLOCKED-GROUPS", visibility = HIDDEN, proxied = mutableListOf(
+            MirroredRepositorySettings(reference = REMOTE_REPOSITORY, store = true, authorization = REMOTE_AUTH, blockedGroups = listOf("com.blocked"))
+        )),
+        RepositorySettings("PROXIED-ALLOW-AND-BLOCK", visibility = HIDDEN, proxied = mutableListOf(
+            MirroredRepositorySettings(reference = REMOTE_REPOSITORY, store = true, authorization = REMOTE_AUTH, allowedGroups = listOf("com.both"), blockedGroups = listOf("com.both"))
+        )),
+        RepositorySettings("PROXIED-BLANK-BLOCKED-GROUPS", visibility = HIDDEN, proxied = mutableListOf(
+            MirroredRepositorySettings(reference = REMOTE_REPOSITORY, store = true, authorization = REMOTE_AUTH, blockedGroups = listOf("", "com.blocked"))
+        )),
+        RepositorySettings("PROXIED-PADDED-BLOCKED-GROUPS", visibility = HIDDEN, proxied = mutableListOf(
+            MirroredRepositorySettings(reference = REMOTE_REPOSITORY, store = true, authorization = REMOTE_AUTH, blockedGroups = listOf(" com.blocked "))
         ))
     )
 
@@ -75,7 +101,7 @@ internal class MavenFacadeTest : MavenSpecification() {
             var availableRepositories = findRepositories(UNAUTHORIZED)
 
             // then: response contains only public repositories
-            assertThat(availableRepositories).isEqualTo(listOf(PUBLIC.name, "PROXIED", "PROXIED-LOOPBACK"))
+            assertThat(availableRepositories).isEqualTo(listOf(PUBLIC.name, "PROXIED", "PROXIED-LOOPBACK", "PROXIED-LOOPBACK-STORED"))
 
             // given: a token with access to private repository
             val accessToken = createAccessToken("name", "secret", PRIVATE.name, "gav", WRITE)
@@ -84,7 +110,7 @@ internal class MavenFacadeTest : MavenSpecification() {
             availableRepositories = findRepositories(accessToken)
 
             // then: response contains authorized repositories
-            assertThat(availableRepositories).isEqualTo(listOf(PRIVATE.name, PUBLIC.name, "PROXIED", "PROXIED-LOOPBACK"))
+            assertThat(availableRepositories).isEqualTo(listOf(PRIVATE.name, PUBLIC.name, "PROXIED", "PROXIED-LOOPBACK", "PROXIED-LOOPBACK-STORED"))
         }
 
         @ParameterizedTest
@@ -289,6 +315,136 @@ internal class MavenFacadeTest : MavenSpecification() {
         }
 
         @Test
+        fun `should not proxy artifact whose extension is missing from the default whitelist` () {
+            // given: a .wsdl artifact available upstream but not covered by the default allowedExtensions whitelist (GH-2518)
+            val file = FileSpec("PROXIED-DEFAULT-EXTENSIONS", "/com/example/service.wsdl", REMOTE_CONTENT)
+
+            // when: the file is requested
+            val response = mavenFacade.findFile(file.toLookupRequest(UNAUTHORIZED))
+
+            // then: it is rejected by the extension filter
+            assertError(response)
+        }
+
+        @Test
+        fun `should not request a blocked group from the mirror`() {
+            // given: an artifact the upstream would happily serve, in a blocked group
+            val file = FileSpec("PROXIED-BLOCKED-GROUPS", "/com/blocked/artifact.jar", REMOTE_CONTENT)
+
+            // when: the file is requested
+            val response = mavenFacade.findFile(file.toLookupRequest(UNAUTHORIZED))
+
+            // then: it is not found and no upstream request is issued
+            assertError(response)
+            assertThat(remoteRequestsByUri["$REMOTE_REPOSITORY/com/blocked/artifact.jar"]).isNull()
+        }
+
+        @Test
+        fun `should serve a locally stored artifact from a blocked group`() {
+            // given: an artifact in a blocked group already present in local storage
+            val file = addFileToRepository(FileSpec("PROXIED-BLOCKED-GROUPS", "/com/blocked/local.jar", "local-content"))
+
+            // when: the file is requested
+            val response = mavenFacade.findFile(file.toLookupRequest(UNAUTHORIZED))
+
+            // then: it resolves from local storage without contacting the mirror
+            val (_, data) = assertOk(response)
+            assertThat(data.readBytes().decodeToString()).isEqualTo("local-content")
+            assertThat(remoteRequestsByUri["$REMOTE_REPOSITORY/com/blocked/local.jar"]).isNull()
+        }
+
+        @Test
+        fun `should block a group present in both allowed and blocked lists`() {
+            // given: a group named in allowedGroups and blockedGroups alike
+            val file = FileSpec("PROXIED-ALLOW-AND-BLOCK", "/com/both/artifact.jar", REMOTE_CONTENT)
+
+            // when: the file is requested
+            val response = mavenFacade.findFile(file.toLookupRequest(UNAUTHORIZED))
+
+            // then: block wins
+            assertError(response)
+            assertThat(remoteRequestsByUri["$REMOTE_REPOSITORY/com/both/artifact.jar"]).isNull()
+        }
+
+        @Test
+        fun `should ignore blank entries in blocked groups`() {
+            // given: a blockedGroups list containing a blank alongside a real entry
+            val file = FileSpec("PROXIED-BLANK-BLOCKED-GROUPS", "/com/unrelated/artifact.jar", REMOTE_CONTENT)
+
+            // when: an unrelated group is requested
+            val response = mavenFacade.findFile(file.toLookupRequest(UNAUTHORIZED))
+
+            // then: the blank entry does not block it
+            val (_, data) = assertOk(response)
+            assertThat(data.readBytes().decodeToString()).isEqualTo(REMOTE_CONTENT)
+        }
+
+        @Test
+        fun `should still block real entries alongside a blank entry`() {
+            // given: the same list, now requesting the genuinely blocked group
+            val file = FileSpec("PROXIED-BLANK-BLOCKED-GROUPS", "/com/blocked/artifact.jar", REMOTE_CONTENT)
+
+            // when: the file is requested
+            val response = mavenFacade.findFile(file.toLookupRequest(UNAUTHORIZED))
+
+            // then: it is blocked and no request is issued
+            assertError(response)
+            assertThat(remoteRequestsByUri["$REMOTE_REPOSITORY/com/blocked/artifact.jar"]).isNull()
+        }
+
+        @Test
+        fun `should block a group sharing a raw prefix with a blocked group`() {
+            // given: blockedGroups contains 'com.blocked' and the request is for 'com.blockedcorp'
+            val file = FileSpec("PROXIED-BLOCKED-GROUPS", "/com/blockedcorp/artifact.jar", REMOTE_CONTENT)
+
+            // when: the file is requested
+            val response = mavenFacade.findFile(file.toLookupRequest(UNAUTHORIZED))
+
+            // then: it is blocked too
+            assertError(response)
+            assertThat(remoteRequestsByUri["$REMOTE_REPOSITORY/com/blockedcorp/artifact.jar"]).isNull()
+        }
+
+        @Test
+        fun `should block a whitespace padded group entry`() {
+            // given: a blockedGroups entry padded with whitespace, as the settings UI easily produces
+            val file = FileSpec("PROXIED-PADDED-BLOCKED-GROUPS", "/com/blocked/artifact.jar", REMOTE_CONTENT)
+
+            // when: the file is requested
+            val response = mavenFacade.findFile(file.toLookupRequest(UNAUTHORIZED))
+
+            // then: the padding is ignored and the group is still blocked
+            assertError(response)
+            assertThat(remoteRequestsByUri["$REMOTE_REPOSITORY/com/blocked/artifact.jar"]).isNull()
+        }
+
+        @Test
+        fun `should proxy artifact with any extension when allowedExtensions is empty` () {
+            // given: a mirror configured with an empty allowedExtensions list, which permits every extension
+            val file = FileSpec("PROXIED-ALL-EXTENSIONS", "/com/example/service.wsdl", REMOTE_CONTENT)
+
+            // when: the file is requested
+            val response = mavenFacade.findFile(file.toLookupRequest(UNAUTHORIZED))
+
+            // then: the .wsdl file is served
+            val (_, data) = assertOk(response)
+            assertThat(data.readBytes().decodeToString()).isEqualTo(REMOTE_CONTENT)
+        }
+
+        @Test
+        fun `should treat a blank allowedExtensions entry as allow-all` () {
+            // given: a mirror whose allowedExtensions holds only a blank string, as the settings UI produces when the list is cleared (GH-2518)
+            val file = FileSpec("PROXIED-BLANK-EXTENSIONS", "/com/example/service.wsdl", REMOTE_CONTENT)
+
+            // when: the file is requested
+            val response = mavenFacade.findFile(file.toLookupRequest(UNAUTHORIZED))
+
+            // then: the blank entry does not act as a filter and the file is served
+            val (_, data) = assertOk(response)
+            assertThat(data.readBytes().decodeToString()).isEqualTo(REMOTE_CONTENT)
+        }
+
+        @Test
         fun `should find mirrored file in local loopback repository` () {
             // given: a file available in remote repository
             val fileSpec = FileSpec("PROXIED", "/gav/file.pom", REMOTE_CONTENT)
@@ -303,6 +459,59 @@ internal class MavenFacadeTest : MavenSpecification() {
             // then: the file has been properly proxied
             val (_, data) = assertOk(response)
             assertThat(data.readBytes().decodeToString()).isEqualTo(REMOTE_CONTENT)
+        }
+
+        @Test
+        fun `should not browse directory from local loopback repository`() {
+            // given: a directory available only in the source repository
+            addFileToRepository(FileSpec("PROXIED", "/loopback/file.pom", "local content"))
+
+            // when: the directory is requested through a non-storing local mirror
+            val response = mavenFacade.findDetails(
+                LookupRequest(UNAUTHORIZED, "PROXIED-LOOPBACK", "loopback".toLocation())
+            )
+
+            // then: the source directory is not exposed
+            assertError(response)
+            assertThat(response.error.status).isEqualTo(404)
+        }
+
+        @Test
+        fun `should browse only cached directory from stored local loopback repository`() {
+            // given: a directory available only in the source repository
+            addFileToRepository(FileSpec("PROXIED", "/stored-loopback/file.pom", "local content"))
+            val directoryRequest = LookupRequest(UNAUTHORIZED, "PROXIED-LOOPBACK-STORED", "stored-loopback".toLocation())
+            val fileRequest = directoryRequest.copy(gav = "stored-loopback/file.pom".toLocation())
+
+            // when: the directory is requested before its file is cached
+            val uncachedDirectory = mavenFacade.findDetails(directoryRequest)
+
+            // then: the source directory is not exposed
+            assertError(uncachedDirectory)
+            assertThat(uncachedDirectory.error.status).isEqualTo(404)
+
+            // when: the exact file is requested and then its directory is browsed
+            val (_, content) = assertOk(mavenFacade.findFile(fileRequest))
+            val cachedDirectory = assertOk(mavenFacade.findDetails(directoryRequest))
+
+            // then: the file is stored locally and becomes browsable
+            assertThat(content.use { it.readBytes().decodeToString() }).isEqualTo("local content")
+            assertThat(cachedDirectory).isInstanceOf(DirectoryInfo::class.java)
+            assertThat((cachedDirectory as DirectoryInfo).files.map { it.name }).containsExactly("file.pom")
+        }
+
+        @Test
+        fun `should preserve an artifact name in a loopback lookup`() {
+            // given: a stored artifact with URL-sensitive characters
+            val file = addFileToRepository(FileSpec("PROXIED", "/gav/release #1+100%.jar", "local content"))
+
+            // when: a local mirror reads the document
+            val result = mavenFacade.findFile(file.toLookupRequest(UNAUTHORIZED).copy(repository = "PROXIED-LOOPBACK"))
+
+            // then: the mirror returns the stored name and content
+            val (details, stream) = assertOk(result)
+            assertThat(details.name).isEqualTo("release #1+100%.jar")
+            assertThat(stream.use { it.readBytes().decodeToString() }).isEqualTo("local content")
         }
 
         @Test
@@ -474,6 +683,20 @@ internal class MavenFacadeTest : MavenSpecification() {
             assertThat(metadataBody).contains("<version>3.0.0</version>")
             assertThat(metadataBody).contains("<version>3.0.1</version>")
             assertThat(metadataBody).contains("<lastUpdated>" + ZonedDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMM")))
+        }
+
+    }
+
+    @Nested
+    inner class Caching {
+
+        @ParameterizedTest
+        @EnumSource(value = RepositoryVisibility::class, names = [ "PUBLIC", "HIDDEN" ])
+        fun `should allow shared caching of artifacts in anonymously readable repositories`(visibility: RepositoryVisibility) {
+            val repository = mavenFacade.getRepository(visibility.name)!!
+
+            assertThat(repository.acceptsCachingOf("gav/artifact.jar".toLocation())).isTrue()
+            assertThat(repository.acceptsCachingOf("gav/$METADATA_FILE".toLocation())).isFalse()
         }
 
     }

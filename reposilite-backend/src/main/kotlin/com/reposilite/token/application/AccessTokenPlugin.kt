@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -49,6 +49,7 @@ internal class AccessTokenPlugin : ReposilitePlugin() {
     override fun initialize(): AccessTokenFacade {
         val accessTokenFacade = AccessTokenComponents(
             journalist = this,
+            extensions = extensions(),
             database = reposilite().database,
             runMigrations = parameters().runMigrations
         ).accessTokenFacade()

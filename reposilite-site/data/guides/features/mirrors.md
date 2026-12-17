@@ -53,6 +53,40 @@ org.reposilite
 
 If the list is empty, all groups are allowed.
 
+#### Blocked groups
+You can also block specific groups from being proxied through this mirror, e.g.:
+
+```bash
+com.internal
+```
+
+Groups listed here are never requested from this mirror.
+Blocked groups take precedence over allowed groups, so a group that appears in both lists is blocked.
+
+By default, mirrors are consulted in the order they are configured, and the first successful one wins.
+Repositories with a resolution cache can enable parallel metadata lookup to probe eligible remote mirrors
+concurrently for `maven-metadata.xml`. The first successful mirror is cached for subsequent artifact requests.
+Two situations follow from that:
+
+- Steering resolution. When two mirrors carry the same group at different versions,
+  block the group on the mirror that should not answer for it,
+  and resolution falls through to the mirror that should.
+- Dependency confusion. If someone publishes an artifact under one of your internal groups
+  to a public repository you proxy, that mirror may answer ahead of the mirror
+  that should serve the group. Blocking your internal groups on every public mirror
+  removes that possibility.
+
+Matching is a path prefix, so `com.acme` also blocks `com.acmecorp` - prefer the most specific group you can.
+
+Blocking a group only suppresses the upstream fetch.
+Artifacts already stored locally under a blocked group still resolve normally from local storage,
+so blocking prevents future fetches rather than retracting past ones -
+delete the cached artifact as well if you need it gone.
+
+When a mirror's Link references another local repository by ID rather than a URL,
+blocking a group on that entry also suppresses reads of the referenced repository's cached artifacts.
+For that reason, `blockedGroups` belongs on mirror entries whose Link is a URL.
+
 #### Allowed extensions
 You can limit the scope of proxied artifacts by specifying list of allowed extensions.
 By default, Reposilite allows these extensions:
@@ -129,4 +163,31 @@ HTTP 127.0.0.1:1081
 SOCKS 127.0.0.1:1080 login password 
 ```
 
+## Proxying Maven Central
 
+Maven Central enforces consumption limits and may respond with `429 Too Many Requests`.
+Usage is aggregated by public network address, so other services using the same shared egress
+may contribute to the limit. See [Maven Central's guidance on 429 responses](https://central.sonatype.org/faq/429-error/)
+for more information.
+
+Adding Maven Central as a mirror does not enable artifact storage by default.
+For a repository that broadly proxies Maven Central, we recommend starting with:
+
+- **Link**: `https://repo.maven.apache.org/maven2/`
+- **Store**: enabled on the mirrored repository
+- **Max age of metadata file**: between `300` and `3600` seconds, depending on the required metadata freshness
+- **Resolution cache size**: `2048` or more on Reposilite 3.6+
+
+The metadata max age and resolution cache size are configured on the repository,
+while storing is enabled on its Maven Central mirror entry.
+Together, these settings reduce repeated requests to Maven Central,
+but cannot prevent rate limiting caused by other traffic using the same public network address.
+
+The default `NEGATIVE_CACHING` resolution cache level remembers metadata misses until eviction or invalidation.
+Deploying or deleting artifacts on this Reposilite instance invalidates affected entries, but artifacts published
+directly to an upstream repository are not detected. Set **Resolution cache miss TTL** (in seconds) to retry mirrors.
+Mirror pins are not affected by this TTL.
+
+When neither local storage nor another mirror can satisfy a request,
+Reposilite preserves an upstream `429 Too Many Requests` response so clients can distinguish
+rate limiting from a missing artifact.

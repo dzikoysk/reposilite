@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,7 +18,7 @@ import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 
 plugins {
     kotlin("jvm")
-    id("com.gradleup.shadow") version "9.4.2"
+    id("com.gradleup.shadow")
 }
 
 application {
@@ -27,11 +27,13 @@ application {
 
 dependencies {
     compileOnly(project(":reposilite-backend"))
-    implementation("org.apache.groovy:groovy:4.0.32")
+    val groovy = "6.0.1"
+    implementation("org.apache.groovy:groovy:$groovy")
+    runtimeOnly("org.apache.groovy:groovy-grape-ivy:$groovy")
+    runtimeOnly("org.apache.groovy:groovy-callsite:$groovy")
 }
 
 tasks.withType<ShadowJar> {
     archiveFileName.set("groovy-plugin.jar")
     destinationDirectory.set(file("$rootDir/reposilite-test/workspace/plugins"))
-    mergeServiceFiles()
 }

@@ -47,6 +47,8 @@ List of available parameters:
 | `--enable-migrations`                                             | Runs set of optional migrations. Currently available migrations: <br/> 1. 001 Change `repository` identifier size from 32 to 64. This migration is required to support longer repository names |                           -                            |
 | `--test-env`<br/>`--debug`<br/>`-d`                               | Enables debug mode                                                                                                                                                                             |                           -                            |
 
+> Note: Reposilite checks `maven.reposilite.com` for dashboard update information. Offline installations can disable this request with `-Dreposilite.status.remote-version-check=false`.
+
 #### Configuration modes
 
 Configuration mode describes how the given configuration should be processed by Reposilite.
@@ -58,9 +60,9 @@ Sometimes you want to keep your configuration file immutable,
 and to give a possibility to control this process, 
 configuration modes where introduced. Supported configuration modes:
 
-| Mode | Description |
-| :--: | :--: |
-| `auto` | Processes and updates configuration file automatically if there are missing entries |
+|  Mode  |                                                                  Description                                                                  |
+|:------:|:---------------------------------------------------------------------------------------------------------------------------------------------:|
+| `auto` |                              Processes and updates configuration file automatically if there are missing entries                              |
 | `none` | Disables automatic updates of configuration file, user has update such files manually in case of new properties introduced in further updates |
 
 ## Local configuration
@@ -113,14 +115,11 @@ keyPassword: reposilite
 # Redirect http traffic to https
 enforceSsl: false
 
-# Max amount of threads used by core thread pool (min: 5)
-# The web thread pool handles first few steps of incoming http connections, as soon as possible all tasks are redirected to IO thread pool.
-webThreadPool: 16
-# IO thread pool handles all tasks that may benefit from non-blocking IO (min: 2)
-# Because most of tasks are redirected to IO thread pool, it might be a good idea to keep it at least equal to web thread pool.
-ioThreadPool: 8
-# Database thread pool manages open connections to database (min: 1)
-# Embedded databases such as SQLite or H2 don't support truly concurrent connections, so the value will be always 1 for them if selected.
+# Maximum number of threads used to handle HTTP requests (min: 4, or 6 with SSL).
+webThreadPool: 12
+# Maximum number of threads used for background IO operations.
+ioThreadPool: 4
+# Maximum number of database connections. Embedded databases always use one connection.
 databaseThreadPool: 1
 # Select compression strategy used by this instance.
 # Using 'none' reduces usage of CPU & memory, but ends up with higher transfer usage.
@@ -149,10 +148,10 @@ debugEnabled: false
 
 You can also updated those properties using system properties or environment variables in following format:
 
-| Mode | Prefix | Example |
-| :--: | :--: | :--: |
-| System properties | `reposilite.local.` | `-Dreposilite.local.sslEnabled=true` |
-| Environment variables | `REPOSILITE_LOCAL_` | `REPOSILITE_LOCAL_SSLENABLED=true` |
+|         Mode          |       Prefix        |               Example                |
+|:---------------------:|:-------------------:|:------------------------------------:|
+|   System properties   | `reposilite.local.` | `-Dreposilite.local.sslEnabled=true` |
+| Environment variables | `REPOSILITE_LOCAL_` |  `REPOSILITE_LOCAL_SSLENABLED=true`  |
 
 ## Shared configuration
 
@@ -217,11 +216,11 @@ Example output:
     "title": "Reposilite Repository",
     "description": "Public Maven repository hosted through the Reposilite",
     "organizationWebsite": "https://reposilite.com",
-    "organizationLogo": "https://avatars.githubusercontent.com/u/88636591",
+    "organizationLogo": "logo.png",
     "icpLicense": ""
   },
   "web": {
-    "forwardedIp": "X-Forwarded-For"
+    "forwardedIp": ""
   },
   "maven": {
     "repositories": [
@@ -264,3 +263,6 @@ Example output:
 ```
 
 </Spoiler>
+
+For direct access, leave `web.forwardedIp` empty. When upgrading a direct installation, clear any saved value such as the previous default, `X-Forwarded-For`.
+Only set a header name when the backend is reachable exclusively through a reverse proxy that overwrites the header with a single client IP.

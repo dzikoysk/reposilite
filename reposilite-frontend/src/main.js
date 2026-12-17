@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -15,10 +15,10 @@
  */
 
 import { createApp } from 'vue'
-import { createHead } from '@vueuse/head'
+import { createHead } from '@unhead/vue/client'
 import axios from 'axios'
 import VueAxios from 'vue-axios'
-import Tabs from 'vue3-tabs'
+import { createVfm } from 'vue-final-modal'
 import App from './App.vue'
 import router from './router'
 
@@ -38,7 +38,7 @@ app.config.globalProperties.drop = (path) =>
 
 app
   .use(createHead())
+  .use(createVfm())
   .use(VueAxios, axios)
-  .use(Tabs)
   .use(router)
   .mount('#app')

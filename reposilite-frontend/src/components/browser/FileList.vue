@@ -1,5 +1,5 @@
 <!--
-  - Copyright (c) 2023 dzikoysk
+  - Copyright (c) 2020-2026 dzikoysk
   -
   - Licensed under the Apache License, Version 2.0 (the "License");
   - you may not use this file except in compliance with the License.
@@ -16,9 +16,8 @@
 
 <script setup lang="jsx">
 import download from 'downloadjs'
-import { useRoute } from 'vue-router'
 import { createToast } from 'mosha-vue-toastify'
-import { createURL } from '../../store/client'
+import { createURL, encodeArtifactPath } from '../../store/client'
 import { useSession } from '../../store/session'
 import ListEntry from './DetailedListEntry.vue'
 import DeleteEntryModal from './DeleteEntryModal.vue'
@@ -29,7 +28,8 @@ const props = defineProps({
   qualifier: property(Object, true),
   files: property(Object, true),
   compactMode: property(Boolean, true),
-  loading: property(Boolean, true)
+  loading: property(Boolean, true),
+  retry: property(Function, true)
 })
 
 // cycled across skeleton rows so the placeholder name bars vary in width
@@ -43,11 +43,15 @@ const displayedEntries = computed(() =>
     : (props.files.list ?? [])
 )
 
-const route = useRoute()
+const entryPath = (name) =>
+  [props.qualifier.path.replace(/\/$/, ''), name].filter(Boolean).join('/')
+
+const entryUrl = (name) =>
+  '/' + encodeArtifactPath(entryPath(name))
 const { client } = useSession()
 
-const downloadHandler = (path, name) => {
-  client.value.maven.download(path.substring(1) + '/' + name)
+const downloadHandler = (name) => {
+  client.value.maven.download(entryPath(name))
     .then(response => download(response.data, name, response.headers['content-type']))
     .catch(error => createToast(`Cannot download file - ${error.response.status}: ${error.response.data.message}`, {
       type: 'danger'
@@ -67,45 +71,47 @@ const closeDeleteModal = () =>
 const isDirectory = (file) =>
   file.type === 'DIRECTORY'
 
-const LinkEntry = ({ file }, context) => {
+const LinkEntry = ({ file }) => {
   return (
     <a
+      class="absolute inset-0 z-0 rounded-3xl <sm:rounded-xl"
+      aria-label={`Download ${file.name}`}
       onClick={(event) => {
         event.preventDefault()
-        downloadHandler(route.path, file.name, event)
+        downloadHandler(file.name)
       }}
-      href={createURL(route.path + '/' + file.name)} 
+      href={createURL(entryUrl(file.name))}
       target="_blank"
+      rel="noopener noreferrer"
     >
-      {context.slots.default()}
     </a>
   )
 }
 
-const append = (path, pathToAppend) =>
-  path + (path.endsWith('/') ? '' : '/') + pathToAppend
-
-const RouterEntry = ({ file }, context) => {
+const RouterEntry = ({ file }) => {
   return (
-    <router-link to={append(route.path, file.name)}>
-      {context.slots.default()}
-    </router-link>
+    <router-link
+      class="absolute inset-0 z-0 rounded-3xl <sm:rounded-xl"
+      aria-label={`Open ${file.name} directory`}
+      to={entryUrl(file.name)}
+    />
   )
 }
 </script>
 
 <template>
-  <div id="browser-list" class="pt-3">
+  <section id="browser-list" class="pt-3" aria-label="Directory contents">
     <DeleteEntryModal
       :qualifier="qualifier"
       :value="deleteModalValue"
       :close="closeDeleteModal"
     />
-    <div :class="{'compact-background': compactMode}">
-      <div v-for="(entry, index) in displayedEntries" :key="index">
+    <ul :class="{'compact-background': compactMode}" :aria-busy="loading">
+      <li v-for="(entry, index) in displayedEntries" :key="index" class="relative">
         <div
           v-if="entry.__skeleton"
           :class="{ 'default-entry': !compactMode, 'compact-entry': compactMode }"
+          aria-hidden="true"
         >
           <div class="flex flex-row max-w-full items-center skeleton-bars">
             <div :class="{ 'default-icon': !compactMode, 'compact-icon': compactMode }">
@@ -120,33 +126,33 @@ const RouterEntry = ({ file }, context) => {
           </div>
         </div>
         <template v-else>
-          <RouterEntry v-if="isDirectory(entry)" :file="entry">
-            <ListEntry
-              :file="entry"
-              :qualifier="qualifier"
-              :openDeleteEntryModal="openDeleteModal"
-              :compactMode="compactMode"
-            />
-          </RouterEntry>
-          <LinkEntry v-else :file="entry">
-            <ListEntry
-              :file="entry"
-              :qualifier="qualifier"
-              :url="createURL(`${$route.path}/${entry.name}`)"
-              :openDeleteEntryModal="openDeleteModal"
-              :compactMode="compactMode"
-            />
-          </LinkEntry>
+          <RouterEntry v-if="isDirectory(entry)" :file="entry" />
+          <LinkEntry v-else :file="entry" />
+          <ListEntry
+            :file="entry"
+            :qualifier="qualifier"
+            :url="createURL(entryUrl(entry.name))"
+            :openDeleteEntryModal="openDeleteModal"
+            :compactMode="compactMode"
+          />
         </template>
-      </div>
-    </div>
-    <div v-if="!loading && files.isEmpty" class="pl-2 pb-4">
+      </li>
+    </ul>
+    <div v-if="!loading && files.isEmpty" class="pl-2 pb-4" role="status">
       <p>Directory is empty</p>
     </div>
-    <div v-if="!loading && files.error" class="pl-2">
-      <p>Directory not found</p>
+    <div v-if="!loading && files.error" class="pl-2 pb-4" role="alert">
+      <p>{{ files.error }}</p>
+      <button
+        v-if="files.retryable"
+        type="button"
+        class="mt-2 min-h-44px py-1 px-4 rounded-full bg-white dark:bg-gray-900 default-button"
+        @click="retry"
+      >
+        Retry
+      </button>
     </div>
-  </div>
+  </section>
 </template>
 
 <style>

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -20,6 +20,8 @@ import com.fasterxml.jackson.core.JsonGenerator
 import com.fasterxml.jackson.databind.SerializerProvider
 import com.fasterxml.jackson.databind.ser.std.StdSerializer
 import com.reposilite.shared.ErrorResponse
+import com.reposilite.shared.stream.contentLength
+import com.reposilite.storage.api.encodePathSegment
 import io.javalin.http.ContentType
 import io.javalin.http.Context
 import io.javalin.http.HandlerType.HEAD
@@ -31,7 +33,6 @@ import io.javalin.http.HttpStatus
 import java.io.Closeable
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.URLEncoder
 import java.nio.charset.Charset
 import kotlin.time.Duration.Companion.hours
 import org.eclipse.jetty.ee10.servlet.HttpOutput
@@ -93,16 +94,38 @@ internal val maxAge = System.getProperty("reposilite.maven.maxAge", 1.hours.inWh
 internal fun Context.resultAttachment(
     name: String,
     contentType: ContentType,
-    contentLength: Long,
     lastTimeModified: Instant?,
     compressionStrategy: String,
     cache: Boolean,
     data: InputStream
 ) {
+    attachmentHeaders(
+        name = name,
+        contentType = contentType,
+        contentLength = data.contentLength,
+        lastTimeModified = lastTimeModified,
+        compressionStrategy = compressionStrategy,
+        cache = cache,
+    )
+
+    when {
+        acceptsBody() -> result(data)
+        else -> data.silentClose()
+    }
+}
+
+internal fun Context.attachmentHeaders(
+    name: String,
+    contentType: ContentType,
+    contentLength: Long,
+    lastTimeModified: Instant?,
+    compressionStrategy: String,
+    cache: Boolean,
+) {
     header(CONTENT_SECURITY_POLICY, "sandbox")
 
     if (!contentType.isHumanReadable) {
-        contentDisposition("""attachment; filename="$name"; filename*=utf-8''${URLEncoder.encode(name, "utf-8")}""")
+        contentDisposition("""attachment; filename="$name"; filename*=utf-8''${encodePathSegment(name)}""")
     }
 
     if (compressionStrategy == "none" && contentLength > 0) {
@@ -116,11 +139,6 @@ internal fun Context.resultAttachment(
     when {
         cache -> header(CACHE_CONTROL, "public, max-age=$maxAge")
         else -> header(CACHE_CONTROL, "no-cache, no-store, max-age=0")
-    }
-
-    when {
-        acceptsBody() -> result(data)
-        else -> data.silentClose()
     }
 
     contentType(contentType)

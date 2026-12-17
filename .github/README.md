@@ -42,7 +42,7 @@ This is a simple, extensible and scalable self-hosted solution that replaces man
   |
   <a href="https://hub.docker.com/r/dzikoysk/reposilite">DockerHub Images</a>
   |
-  <a href="https://panda-lang.org/support">Support</a>
+  <a href="https://reposilite.com/support">Support</a>
   |
   <a href="https://maven.reposilite.com">Demo</a>
  </div>
@@ -58,10 +58,10 @@ For huge public repositories you can adjust memory limit and even size of used t
 
 ```bash
 # Launching a standalone JAR file
-$ java -Xmx32M -jar reposilite-3.5.28.jar
+$ java -Xmx32M -jar reposilite-3.6.9.jar
 
 # Using the official Docker image
-$ docker pull dzikoysk/reposilite:3.5.28
+$ docker pull dzikoysk/reposilite:3.6.9
 
 # Using the official Helm chart
 $ helm repo add reposilite https://helm.reposilite.com/
@@ -94,19 +94,21 @@ Thanks to all contributors and people that decided to support my work financiall
    <a href="https://github.com/sponsors/dzikoysk">Active GitHub Sponsors</a>
   </td>
   <td>
+    <a href="https://github.com/jobrunr">JobRunr</a>,
     <a href="https://github.com/talismanplatform">talismanplatform</a>,
-    <a href="https://github.com/andrm">andrm</a>, 
     <a href="https://github.com/rdehuyss">rdehuyss</a>,
-    <a href="https://github.com/joshuasing">joshuasing</a>, 
     <a href="https://github.com/insertt">insertt</a>,
     <a href="https://github.com/Kamilkime">Kamilkime</a>,
+    <a href="https://github.com/joshuasing">joshuasing</a>,
     <a href="https://github.com/Koressi">Koressi</a>,
     <a href="https://github.com/tipsy">tipsy</a>,
     <a href="https://github.com/that-apex">that-apex</a>,
-    <a href="https://github.com/Rollczi">Rollczi</a>,
+    <a href="https://github.com/P3ridot">P3ridot</a>,
+    <a href="https://github.com/oskarscot">oskarscot</a>,
     <a href="https://github.com/Kebab81">Jan Bojarczuk</a>,
+    <a href="https://github.com/Rollczi">Rollczi</a>,
     <a href="https://github.com/frankielc">frankielc</a>,
-    <a href="https://github.com/P3ridot">P3ridot</a>
+    <a href="https://github.com/sandrwich">sandrwich</a>
   </td>
  </tr>
  <tr>
@@ -159,7 +161,9 @@ Thanks to all contributors and people that decided to support my work financiall
    <a href="https://github.com/jdsdc">jdsdc</a>,
    <a href="https://github.com/gcobr">gcobr</a>,
    <a href="https://github.com/frankielc">frankielc</a>,
-   <a href="https://github.com/P3ridot">P3ridot</a>
+   <a href="https://github.com/P3ridot">P3ridot</a>,
+   <a href="https://github.com/sandrwich">sandrwich</a>,
+   <a href="https://github.com/jobrunr">JobRunr</a>
   </td>
  </tr>
 </table>

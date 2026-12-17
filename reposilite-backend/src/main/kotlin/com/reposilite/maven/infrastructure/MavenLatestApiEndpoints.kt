@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -140,7 +140,6 @@ internal class MavenLatestApiEndpoints(
                             ctx.resultAttachment(
                                 name = it.document.name,
                                 contentType = it.document.contentType,
-                                contentLength = it.document.contentLength,
                                 lastTimeModified = it.document.lastModifiedTime,
                                 compressionStrategy = compressionStrategy,
                                 cache = it.cachable,

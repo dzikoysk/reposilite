@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,7 +18,7 @@ import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 
 plugins {
     kotlin("jvm")
-    id("com.gradleup.shadow") version "9.4.2"
+    id("com.gradleup.shadow")
 }
 
 application {
@@ -28,7 +28,7 @@ application {
 dependencies {
     compileOnly(project(":reposilite-backend"))
 
-    val prometheusMetrics = "1.7.0"
+    val prometheusMetrics = "1.10.0"
     implementation("io.prometheus:prometheus-metrics-core:$prometheusMetrics")
     implementation("io.prometheus:prometheus-metrics-instrumentation-jvm:$prometheusMetrics")
     implementation("io.prometheus:prometheus-metrics-exporter-common:$prometheusMetrics")
@@ -39,5 +39,4 @@ dependencies {
 tasks.withType<ShadowJar> {
     archiveFileName.set("prometheus-plugin.jar")
     destinationDirectory.set(file("$rootDir/reposilite-test/workspace/plugins"))
-    mergeServiceFiles()
 }

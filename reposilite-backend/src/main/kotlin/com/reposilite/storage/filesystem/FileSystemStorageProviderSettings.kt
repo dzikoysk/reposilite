@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -28,4 +28,6 @@ data class FileSystemStorageProviderSettings(
     val quota: String? = null,
     @get:Doc(title = "Mount", description = "Use custom directory to locate the repository data (optional, by default it's './repositories/{name}')")
     val mount: String = "",
+    @get:Doc(title = "File permissions", description = "Set POSIX permissions for newly created files in octal format, e.g. 644 (optional, by default: 600). Owner read access is required.")
+    val filePermissions: String = "600",
 ) : StorageProviderSettings

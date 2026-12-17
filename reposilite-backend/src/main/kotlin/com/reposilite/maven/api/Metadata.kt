@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -96,6 +96,7 @@ data class Snapshot(
 
 @JacksonXmlRootElement(localName = "snapshotVersion")
 data class SnapshotVersion(
+    val classifier: String? = null,
     val extension: String? = null,
     val value: String? = null,
     val updated: String? = null

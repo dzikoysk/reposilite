@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -25,6 +25,7 @@ import com.reposilite.journalist.backend.PrintStreamLogger
 import com.reposilite.maven.application.MavenSettings
 import com.reposilite.maven.application.MirroredRepositorySettings
 import com.reposilite.maven.application.RepositorySettings
+import com.reposilite.repository.api.RepositoryVisibility.PRIVATE
 import com.reposilite.storage.StorageProviderSettings
 import io.javalin.util.JavalinBindException
 import net.dzikoysk.cdn.KCdnFactory
@@ -126,11 +127,19 @@ internal abstract class ReposiliteRunner {
                     .mapValues { (_, repositoryConfiguration) ->
                         repositoryConfiguration.copy(
                             redeployment = true,
-                            storageProvider = _storageProvider!!,
+                            storageProvider = useTargetStorageSettings(),
                         )
                     }
                     .toMutableMap()
-                    .also { it["immutable"] = RepositorySettings(id = "immutable", redeployment = false) }
+                    .also {
+                        it["immutable"] = RepositorySettings(id = "immutable", redeployment = false)
+                        it["private-immutable"] = RepositorySettings(
+                            id = "private-immutable",
+                            visibility = PRIVATE,
+                            redeployment = false,
+                            storageProvider = useTargetStorageSettings(),
+                        )
+                    }
                     .values
                     .toList()
             )
@@ -139,6 +148,11 @@ internal abstract class ReposiliteRunner {
         overrideSharedConfiguration(sharedConfigurationFacade)
         return reposilite.launch()
     }
+
+    protected inline fun <reified T : StorageProviderSettings> useTargetStorageSettings(): T =
+        checkNotNull(_storageProvider) {
+            "Missing storage configuration for test target"
+        } as T
 
     protected open fun overrideParameters(parameters: ReposiliteParameters) { }
 

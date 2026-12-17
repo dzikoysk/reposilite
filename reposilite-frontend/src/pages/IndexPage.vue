@@ -1,5 +1,5 @@
 <!--
-  - Copyright (c) 2023 dzikoysk
+  - Copyright (c) 2020-2026 dzikoysk
   -
   - Licensed under the Apache License, Version 2.0 (the "License");
   - you may not use this file except in compliance with the License.
@@ -15,16 +15,18 @@
   -->
 
 <script setup>
-import { computed, ref, watchEffect, defineAsyncComponent } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../store/session'
-import useQualifier from '../store/qualifier'
 import DefaultHeader from '../components/header/DefaultHeader.vue'
 import FileBrowserView from '../components/browser/FileBrowserView.vue'
-import {Tabs, Tab, TabPanels, TabPanel} from 'vue3-tabs'
+import {TabPanels, TabPanel} from 'vue3-tabs'
 import { property } from '../helpers/vue-extensions'
 
 const ConsoleView = defineAsyncComponent(() => import('../components/console/ConsoleView.vue'))
 const DashboardView = defineAsyncComponent(() => import('../components/dashboard/DashboardView.vue'))
+const StatisticsView = defineAsyncComponent(() => import('../components/dashboard/StatisticsView.vue'))
+const DiagnosticsView = defineAsyncComponent(() => import('../components/dashboard/DiagnosticsView.vue'))
 const TokensView = defineAsyncComponent(() => import('../components/tokens/TokensView.vue'))
 const SettingsView = defineAsyncComponent(() => import('../components/settings/SettingsView.vue'))
 
@@ -35,13 +37,16 @@ defineProps({
 const listOfTabs = [
   { name: 'Overview', manager: false },
   { name: 'Dashboard', manager: true },
-  { name: 'Console', manager: true },
+  { name: 'Statistics', manager: true },
+  { name: 'Diagnostics', manager: true },
   { name: 'Tokens', manager: true },
+  { name: 'Console', manager: true },
   { name: 'Settings', manager: true },
 ]
 
 const { isManager } = useSession()
-const { redirectTo } = useQualifier()
+const route = useRoute()
+const router = useRouter()
 
 const menuTabs = computed(() => {
   return listOfTabs
@@ -49,80 +54,154 @@ const menuTabs = computed(() => {
     .map(entry => entry.name)
 })
 
-const selectedTab = ref(localStorage.getItem('selectedTab') || 'Overview')
-
-watchEffect(() => {
-  localStorage.setItem('selectedTab', selectedTab.value)
+const tabLocation = (tab) => ({
+  path: '/',
+  hash: `#${tab.toLowerCase()}`
 })
 
-const createTabClick = (newTab) => {
-  if (newTab == 'Overview') {
-    redirectTo('/')
-  }
-}
-
-const selectHomepage = () => 
-  selectedTab.value = 'Overview'
+const selectedTab = computed({
+  get: () => menuTabs.value.find(tab => tab.toLowerCase() === route.hash.slice(1)) || 'Overview',
+  set: tab => router.push(tabLocation(tab))
+})
 </script>
 
 <template>
   <div>
-    <DefaultHeader :logoClickCallback="selectHomepage" />
-    <div class="bg-gray-100 dark:bg-black overflow-y-visible">
+    <DefaultHeader />
+    <main
+      id="main-content"
+      class="bg-gray-100 dark:bg-black overflow-y-visible"
+    >
       <div class="container mx-auto <sm:px-0">
-        <Tabs 
-          v-model="selectedTab"
-          @update:modelValue="createTabClick"
+        <div
+          class="tabs"
+          role="tablist"
+          aria-label="Main views"
         >
-          <template 
-            v-for="(tab, i) in menuTabs" 
+          <router-link
+            v-for="(tab, i) in menuTabs"
+            :id="`main-tab-${tab.toLowerCase()}`"
             :key="`menu${i}`"
+            :to="tabLocation(tab)"
+            role="tab"
+            class="item main-menu-tab font-normal <sm:w-1/3"
+            :class="{
+              'main-menu-tab-active': selectedTab === tab,
+              'dashboard': tab === 'Dashboard'
+            }"
+            :aria-selected="selectedTab === tab"
+            :aria-current="selectedTab === tab ? 'page' : undefined"
+            :aria-controls="`main-panel-${tab.toLowerCase()}`"
           >
-            <Tab
-              v-if="tab !== 'Dashboard'"
-              class="item font-normal <sm:w-1/4"
-              :val="tab"
-              :label="tab"
-              :indicator="true"
-            />
-            <Tab
-              v-if="tab === 'Dashboard'"
-              class="item font-normal dashboard <sm:w-1/4"
-              :val="tab"
-              :label="tab"
-              :indicator="true"
-            />
-          </template>
-        </Tabs>
+            <span class="tab block">{{ tab }}</span>
+          </router-link>
+        </div>
       </div>
       <hr class="dark:border-gray-700">
       <div class="overflow-auto">
         <TabPanels v-model="selectedTab">
-          <TabPanel :val="'Overview'">
+          <TabPanel
+            id="main-panel-overview"
+            role="tabpanel"
+            aria-labelledby="main-tab-overview"
+            :val="'Overview'"
+          >
             <FileBrowserView v-if="selectedTab == 'Overview'" :qualifier="qualifier" ref=""/>
           </TabPanel>
-          <TabPanel :val="'Dashboard'" v-show="isManager">
-            <DashboardView v-if="selectedTab == 'Dashboard'" :selectedTab="selectedTab" />
+          <TabPanel
+            v-show="isManager"
+            id="main-panel-dashboard"
+            role="tabpanel"
+            aria-labelledby="main-tab-dashboard"
+            :val="'Dashboard'"
+          >
+            <DashboardView
+              v-if="selectedTab == 'Dashboard'"
+              :selected-tab="selectedTab"
+              @goto="selectedTab = $event"
+            />
           </TabPanel>
-          <TabPanel :val="'Console'" v-show="isManager">
-            <ConsoleView v-if="selectedTab == 'Console'" :selectedTab="selectedTab" />
+          <TabPanel
+            v-show="isManager"
+            id="main-panel-statistics"
+            role="tabpanel"
+            aria-labelledby="main-tab-statistics"
+            :val="'Statistics'"
+          >
+            <StatisticsView
+              v-if="selectedTab == 'Statistics'"
+              @goto="selectedTab = $event"
+            />
           </TabPanel>
-          <TabPanel :val="'Tokens'" v-show="isManager">
-            <TokensView v-if="selectedTab == 'Tokens'" :selectedTab="selectedTab" />
+          <TabPanel
+            v-show="isManager"
+            id="main-panel-diagnostics"
+            role="tabpanel"
+            aria-labelledby="main-tab-diagnostics"
+            :val="'Diagnostics'"
+          >
+            <DiagnosticsView
+              v-if="selectedTab == 'Diagnostics'"
+              :selected-tab="selectedTab"
+            />
           </TabPanel>
-           <TabPanel :val="'Settings'" v-show="isManager">
-            <SettingsView v-if="selectedTab == 'Settings'" :selectedTab="selectedTab" />
+          <TabPanel
+            v-show="isManager"
+            id="main-panel-console"
+            role="tabpanel"
+            aria-labelledby="main-tab-console"
+            :val="'Console'"
+          >
+            <ConsoleView
+              v-if="selectedTab == 'Console'"
+              :selected-tab="selectedTab"
+            />
+          </TabPanel>
+          <TabPanel
+            v-show="isManager"
+            id="main-panel-tokens"
+            role="tabpanel"
+            aria-labelledby="main-tab-tokens"
+            :val="'Tokens'"
+          >
+            <TokensView
+              v-if="selectedTab == 'Tokens'"
+              :selected-tab="selectedTab"
+            />
+          </TabPanel>
+          <TabPanel
+            v-show="isManager"
+            id="main-panel-settings"
+            role="tabpanel"
+            aria-labelledby="main-tab-settings"
+            :val="'Settings'"
+          >
+            <SettingsView
+              v-if="selectedTab == 'Settings'"
+              :selected-tab="selectedTab"
+            />
           </TabPanel>
         </TabPanels>
       </div>
-    </div>
+    </main>
   </div>
 </template>
 
 <style>
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+}
 .tabs .tab {
   cursor: pointer;
+  padding: 10px 20px;
   text-transform: capitalize;
+}
+.tabs .active {
+  border-width: 0;
+  border-bottom-width: 2px;
+  border-style: solid;
+  border-color: #000;
 }
 .tabs .item:hover {
   @apply bg-gray-150 dark:bg-gray-900;
@@ -149,7 +228,7 @@ const selectHomepage = () =>
   @apply text-gray-600 dark:text-gray-300;
   @apply bg-gray-100 dark:bg-black;
 }
-.selected {
+:deep(.main-menu-tab-active) {
   @apply border-b-2;
   @apply border-black dark:border-white;
   @apply text-black dark:text-white;

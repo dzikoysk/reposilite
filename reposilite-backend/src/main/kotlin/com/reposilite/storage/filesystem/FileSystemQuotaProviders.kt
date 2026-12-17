@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -23,6 +23,7 @@ import io.javalin.http.HttpStatus.INSUFFICIENT_STORAGE
 import panda.std.Result
 import panda.std.asSuccess
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
 import kotlin.io.path.fileStore
 
 /**
@@ -34,9 +35,11 @@ internal class FixedQuota(
     rootDirectory: Path,
     override val usageTracker: UsageTracker,
     private val maxSize: Long,
+    filePermissions: Set<PosixFilePermission>,
 ) : FileSystemStorageProvider(
     journalist = journalist,
     rootDirectory = rootDirectory,
+    filePermissions = filePermissions,
 ) {
 
     init {
@@ -63,9 +66,11 @@ internal class PercentageQuota(
     rootDirectory: Path,
     override val usageTracker: UsageTracker,
     private val maxPercentage: Double,
+    filePermissions: Set<PosixFilePermission>,
 ) : FileSystemStorageProvider(
     journalist = journalist,
     rootDirectory = rootDirectory,
+    filePermissions = filePermissions,
 ) {
 
     init {
@@ -87,9 +92,11 @@ internal class PercentageQuota(
 internal class NoQuota(
     journalist: Journalist,
     rootDirectory: Path,
+    filePermissions: Set<PosixFilePermission>,
 ) : FileSystemStorageProvider(
     journalist = journalist,
     rootDirectory = rootDirectory,
+    filePermissions = filePermissions,
 ) {
 
     override fun canHold(contentLength: Long): Result<Long, ErrorResponse> =

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -36,7 +36,6 @@ import com.reposilite.plugin.reposilite
 import com.reposilite.web.api.HttpServerInitializationEvent
 import com.reposilite.web.api.RoutingSetupEvent
 import com.reposilite.web.application.WebSettings
-import io.javalin.http.sse.SseClient
 
 @Plugin(name = "console", dependencies = [ "shared-configuration", "failure", "access-token", "authentication" ])
 internal class ConsolePlugin : ReposilitePlugin() {
@@ -50,14 +49,6 @@ internal class ConsolePlugin : ReposilitePlugin() {
             failureFacade = facade(),
         )
         val consoleFacade = consoleComponents.consoleFacade()
-
-        val client = ConsoleSseHandler(
-            journalist = journalist,
-            accessTokenFacade = facade(),
-            authenticationFacade = facade(),
-            forwardedIp = sharedConfigurationFacade.getDomainSettings<WebSettings>().computed { it.forwardedIp },
-            scheduler = reposilite().scheduler
-        )
 
         event { _: ReposiliteInitializeEvent ->
             consoleFacade.registerCommand(HelpCommand(consoleFacade))
@@ -79,6 +70,14 @@ internal class ConsolePlugin : ReposilitePlugin() {
         }
 
         event { event: HttpServerInitializationEvent ->
+            val client = ConsoleSseHandler(
+                journalist = journalist,
+                accessTokenFacade = facade(),
+                authenticationFacade = facade(),
+                scheduler = reposilite().scheduler
+            )
+            event.config.events.serverStopping(client::close)
+
             event.config.routes.ws(
                 "/api/console/sock",
                 ConsoleWebSocketHandler(
@@ -89,6 +88,9 @@ internal class ConsolePlugin : ReposilitePlugin() {
                     forwardedIp = sharedConfigurationFacade.getDomainSettings<WebSettings>().computed { it.forwardedIp }
                 )
             )
+            event.config.routes.before("/api/console/log") { ctx ->
+                ctx.header("Incremental", "?1")
+            }
             event.config.routes.sse(
                 "/api/console/log",
                 client::handleSseLiveLog
@@ -109,7 +111,6 @@ internal class ConsolePlugin : ReposilitePlugin() {
 
         event { _: ReposiliteDisposeEvent ->
             consoleFacade.commandExecutor.stop()
-            client.users.keys.forEach(SseClient::close)
         }
 
         return consoleFacade

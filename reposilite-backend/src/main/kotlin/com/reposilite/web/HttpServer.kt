@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -20,6 +20,7 @@ import com.reposilite.Reposilite
 import com.reposilite.configuration.local.LocalConfiguration
 import com.reposilite.shared.badRequest
 import com.reposilite.shared.extensions.error
+import com.reposilite.status.api.ThreadPoolStatus
 import com.reposilite.storage.api.UnsupportedLocationException
 import com.reposilite.web.api.HttpServerInitializationEvent
 import com.reposilite.web.api.HttpServerStartedEvent
@@ -28,6 +29,10 @@ import com.reposilite.web.application.JavalinConfiguration
 import io.javalin.Javalin
 import io.javalin.util.ConcurrencyUtil
 import org.eclipse.jetty.io.EofException
+import org.eclipse.jetty.util.thread.QueuedThreadPool
+
+private const val MIN_WEB_THREAD_POOL_SIZE = 4
+private const val MIN_SSL_WEB_THREAD_POOL_SIZE = 6
 
 class HttpServer {
 
@@ -37,10 +42,13 @@ class HttpServer {
         val extensionsManagement = reposilite.extensions
         val localConfiguration = extensionsManagement.facade<LocalConfiguration>()
 
+        val maxThreads = localConfiguration.webThreadPool.get()
+        val minimum = if (localConfiguration.sslEnabled.get()) MIN_SSL_WEB_THREAD_POOL_SIZE else MIN_WEB_THREAD_POOL_SIZE
+        require(maxThreads >= minimum) { "Web thread pool size must be at least $minimum" }
         val webThreadPool = ConcurrencyUtil.jettyThreadPool(
-            name = "Reposilite | Web (${localConfiguration.webThreadPool.get()}) -",
-            minThreads = localConfiguration.webThreadPool.get(),
-            maxThreads = localConfiguration.webThreadPool.get(),
+            name = "Reposilite | Web ($maxThreads) -",
+            minThreads = MIN_WEB_THREAD_POOL_SIZE,
+            maxThreads = maxThreads,
             useLoom = false
         )
 
@@ -70,6 +78,19 @@ class HttpServer {
     fun stop() {
         javalin?.stop()
     }
+
+    internal fun fetchThreadPoolStatus(): ThreadPoolStatus? =
+        (javalin?.jettyServer()?.server()?.threadPool as? QueuedThreadPool)
+            ?.takeIf { it.isStarted }
+            ?.let { pool ->
+                val reserved = pool.leasedThreads
+                ThreadPoolStatus(
+                    active = pool.utilizedThreads.coerceAtLeast(0),
+                    capacity = (pool.maxThreads - reserved).coerceAtLeast(0),
+                    queued = pool.queueSize,
+                    reserved = reserved
+                )
+            }
 
     fun isAlive(): Boolean =
         javalin?.jettyServer()?.server()?.isStarted ?: false

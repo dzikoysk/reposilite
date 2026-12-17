@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -15,37 +15,29 @@
  */
 
 import { watch, reactive } from 'vue'
+import { createSharedComposable } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
-import { useSession } from './session'
 
-const qualifier = reactive({
-  watchable: 0,
-  path: ''
-})
-
-const refreshQualifier = () =>
-  qualifier.watchable++
-
-const getParentPath = () =>
-  `/${(qualifier.path.endsWith('/') ? qualifier.path.slice(0, -1) : qualifier.path)}`
-    .split("/")
-    .slice(0, -1)
-    .join('/') || '/'
-
-const { details } = useSession()
-
-watch(
-  () => details.value,
-  () => refreshQualifier()
-)
-
-export default function useQualifier() {
+const useQualifier = createSharedComposable(() => {
   const route = useRoute()
   const router = useRouter()
 
-  const redirectTo = (path) => {
+  const qualifier = reactive({
+    watchable: 0,
+    path: ''
+  })
+
+  const refreshQualifier = () =>
+    qualifier.watchable++
+
+  const getParentPath = () =>
+    route.path.replace(/\/$/, '')
+      .split("/")
+      .slice(0, -1)
+      .join('/') || '/'
+
+  const redirectTo = (path) =>
     router.push(path)
-  }
 
   watch(
     () => route.params.qualifier,
@@ -62,4 +54,6 @@ export default function useQualifier() {
     refreshQualifier,
     redirectTo
   }
-}
+})
+
+export default useQualifier

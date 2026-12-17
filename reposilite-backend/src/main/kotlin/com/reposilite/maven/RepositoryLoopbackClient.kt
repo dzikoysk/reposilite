@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -23,7 +23,9 @@ import com.reposilite.shared.ErrorResponse
 import com.reposilite.shared.http.AuthenticationMethod.LOOPBACK_LINK
 import com.reposilite.shared.http.RemoteClient
 import com.reposilite.shared.http.RemoteCredentials
+import com.reposilite.shared.notFound
 import com.reposilite.shared.toErrorResponse
+import com.reposilite.storage.api.DocumentInfo
 import com.reposilite.storage.api.FileDetails
 import com.reposilite.storage.api.Location
 import com.reposilite.storage.api.toLocation
@@ -32,6 +34,8 @@ import io.javalin.http.HttpStatus.UNAUTHORIZED
 import panda.std.Option
 import panda.std.Result
 import java.io.InputStream
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets.UTF_8
 
 internal class RepositoryLoopbackClient(
     private val authenticationFacade: AuthenticationFacade,
@@ -46,7 +50,7 @@ internal class RepositoryLoopbackClient(
                 repository = repositoryName,
                 gav = toGav(uri)
             )
-        )
+        ).filter({ it is DocumentInfo }, { notFound("Requested file is a directory") })
 
     override fun get(uri: String, credentials: RemoteCredentials?, connectTimeoutInSeconds: Int, readTimeoutInSeconds: Int): Result<InputStream, ErrorResponse> =
         repositoryService.findFile(
@@ -68,6 +72,6 @@ internal class RepositoryLoopbackClient(
             )
 
     private fun toGav(uri: String): Location =
-        uri.substring(repositoryName.length + 1).toLocation()
+        URLDecoder.decode(uri.substring(repositoryName.length + 1), UTF_8).toLocation()
 
 }

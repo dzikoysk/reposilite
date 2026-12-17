@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,6 +17,7 @@
 package com.reposilite.token.application
 
 import com.reposilite.journalist.Journalist
+import com.reposilite.plugin.Extensions
 import com.reposilite.plugin.api.PluginComponents
 import com.reposilite.token.AccessTokenFacade
 import com.reposilite.token.AccessTokenRepository
@@ -28,7 +29,8 @@ import org.jetbrains.exposed.v1.jdbc.Database
 class AccessTokenComponents(
     private val journalist: Journalist,
     private val database: Database?,
-    private val runMigrations: Array<String> = emptyArray()
+    private val runMigrations: Array<String> = emptyArray(),
+    private val extensions: Extensions = Extensions(journalist)
 ) : PluginComponents {
 
     private fun temporaryRepository(): AccessTokenRepository =
@@ -52,7 +54,8 @@ class AccessTokenComponents(
             journalist = journalist,
             temporaryRepository = temporaryRepository,
             persistentRepository = persistentRepository,
-            exportService = exportService
+            exportService = exportService,
+            pluginExtensions = extensions
         )
 
 }

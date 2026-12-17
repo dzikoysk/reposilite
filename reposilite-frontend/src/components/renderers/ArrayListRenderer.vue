@@ -1,37 +1,64 @@
+<!--
+  ~ Copyright (c) 2020-2026 dzikoysk
+  ~
+  ~ Licensed under the Apache License, Version 2.0 (the "License");
+  ~ you may not use this file except in compliance with the License.
+  ~ You may obtain a copy of the License at
+  ~
+  ~     http://www.apache.org/licenses/LICENSE-2.0
+  ~
+  ~ Unless required by applicable law or agreed to in writing, software
+  ~ distributed under the License is distributed on an "AS IS" BASIS,
+  ~ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  ~ See the License for the specific language governing permissions and
+  ~ limitations under the License.
+  -->
+
 <template>
-  <fieldset v-if="control.visible" :class="styles.arrayList.root">
-    <legend :class="styles.arrayList.legend">
+  <div v-if="control.visible" :class="[styles.arrayList.root, 'array-list-shell']">
+    <div :class="[styles.arrayList.legend, 'array-list-head']">
+      <h2 :class="styles.arrayList.label">
+        {{ control.label }}
+      </h2>
       <button
         :class="styles.arrayList.addButton"
         @click="addButtonClick"
         type="button"
+        :aria-label="`Add ${control.label} item`"
       >
         +
       </button>
-      <label :class="styles.arrayList.label">
-        {{ control.label }}
-      </label>
-    </legend>
+    </div>
     <div v-if="control?.description" class="description">
       {{ control.description }}
       <!-- It is a list of items. You can add new entries by clicking the '+' button on the right. -->
     </div>
     <div class="tabs-component">
-       <Tabs v-model="selectedIndex">
-        <Tab
+       <div class="tabs array-list-tabs" role="tablist" :aria-label="control.label">
+        <button
           v-for="(element, index) in control.data"
+          :id="`${control.id}-tab-${index}`"
           :key="`${control.path}-${index}-tab`"
-          :val="index"
-          :label="createLabel(element)"
-          :indicator="true"
+          type="button"
+          role="tab"
           class="item"
-        />
-      </Tabs>
+          :class="{ 'active': selectedIndex === index }"
+          :aria-selected="selectedIndex === index"
+          :aria-controls="`${control.id}-panel-${index}`"
+          @click="selectedIndex = index"
+        >
+          <span class="tab block">{{ createLabel(element) }}</span>
+        </button>
+      </div>
       <TabPanels v-model="selectedIndex">
         <TabPanel
             v-for="(element, index) in control.data"
+            :id="`${control.id}-panel-${index}`"
             :key="`${control.path}-${index}-panel`"
             :val="index"
+            class="array-list-panel"
+            role="tabpanel"
+            :aria-labelledby="`${control.id}-tab-${index}`"
         >
           <div :class="styles.arrayList.itemWrapper">
             <array-list-element
@@ -53,21 +80,25 @@
               />
             </array-list-element>
           </div>
-          <div v-if="noData" :class="styles.arrayList.noData">
+          <div
+            v-if="noData"
+            :class="styles.arrayList.noData"
+            role="status"
+          >
             No data
           </div>
         </TabPanel>
       </TabPanels>
     </div>
-  </fieldset>
+  </div>
 </template>
 
 <script>
 import { ref } from 'vue'
 import { composePaths, createDefaultValue, rankWith, schemaTypeIs } from '@jsonforms/core'
 import { DispatchRenderer, rendererProps, useJsonFormsArrayControl } from '@jsonforms/vue'
-import { useVanillaArrayControl } from '@dzikoysk/vue-vanilla'
-import {Tabs, Tab, TabPanels, TabPanel} from 'vue3-tabs'
+import { useVanillaArrayControl } from '@jsonforms/vue-vanilla'
+import {TabPanels, TabPanel} from 'vue3-tabs'
 import ArrayListElement from './ArrayListElement.vue'
 
 export const tester = rankWith(2, schemaTypeIs('array'))
@@ -77,8 +108,6 @@ export default {
   components: {
     ArrayListElement,
     DispatchRenderer,
-    Tabs,
-    Tab, 
     TabPanels,
     TabPanel
   },
@@ -132,7 +161,7 @@ export default {
     addButtonClick() {
       this.addItem(
         this.control.path,
-        createDefaultValue(this.control.schema)
+        createDefaultValue(this.control.schema, this.control.rootSchema)
       )()
     }
   },

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -32,6 +32,7 @@ import com.reposilite.status.FailureFacade
 import com.reposilite.web.api.HttpServerInitializationEvent
 import com.reposilite.web.api.ReposiliteRoutes
 import com.reposilite.web.api.RoutingSetupEvent
+import com.reposilite.web.application.WebSettings
 import io.javalin.http.NotFoundResponse
 import java.nio.file.Path
 import kotlin.io.path.createDirectory
@@ -46,6 +47,7 @@ internal class FrontendPlugin : ReposilitePlugin() {
         private const val FRONTEND_DIRECTORY = "reposilite-frontend"
         private const val INDEX = "index.html"
         private const val FAVICON = "favicon.png"
+        private const val LOGO = "logo.png"
     }
 
     override fun initialize(): FrontendFacade {
@@ -53,10 +55,12 @@ internal class FrontendPlugin : ReposilitePlugin() {
         val failureFacade = facade<FailureFacade>()
         val sharedConfigurationFacade = facade<SharedConfigurationFacade>()
         val frontendSettings = sharedConfigurationFacade.getDomainSettings<FrontendSettings>()
+        val webSettings = sharedConfigurationFacade.getDomainSettings<WebSettings>()
 
         val frontendFacade = FrontendComponents(
             basePath = localConfiguration.basePath,
-            frontendSettings = frontendSettings
+            frontendSettings = frontendSettings,
+            forwardedPrefixHeader = webSettings.computed { it.forwardedPrefix }
         ).frontendFacade()
 
         event { event: ReposiliteInitializeEvent ->
@@ -70,6 +74,10 @@ internal class FrontendPlugin : ReposilitePlugin() {
             staticDirectory.resolve(FAVICON)
                 .takeUnless { it.exists() }
                 ?.also { copyResourceTo(FAVICON, it) }
+
+            staticDirectory.resolve(LOGO)
+                .takeUnless { it.exists() }
+                ?.also { copyResourceTo(LOGO, it) }
         }
 
         event { event: RoutingSetupEvent ->

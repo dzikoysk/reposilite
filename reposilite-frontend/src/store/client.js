@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,6 +18,9 @@ import axios from "axios"
 import usePlaceholders from "./placeholders"
 
 const { baseUrl } = usePlaceholders()
+
+const encodeArtifactPath = (path) =>
+  path.split("/").map(encodeURIComponent).join("/")
 
 const createURL = (endpoint) =>
   baseUrl + endpoint
@@ -62,28 +65,52 @@ const createClient = (defaultName, defaultSecret) => {
       },
       snapshots() {
         return get("/api/status/snapshots")
+      },
+      failures() {
+        return get("/api/status/failures")
+      },
+      health() {
+        return axios.get(createURL("/api/status/health"), {
+          validateStatus: status => status === 200 || status === 503
+        })
       }
     },
     statistics: {
-      allResolved() {
-        return get("/api/statistics/resolved/all")
+      allResolved(dateRange = {}) {
+        const query = new URLSearchParams()
+        if (dateRange.from) query.set("from", dateRange.from)
+        if (dateRange.to) query.set("to", dateRange.to)
+        const encodedQuery = query.toString()
+        const suffix = encodedQuery ? `?${encodedQuery}` : ''
+        return get(`/api/statistics/resolved/all${suffix}`)
+      },
+      resolvedEntries(limit, repository, phrase, offset = 0, dateRange = {}) {
+        const query = new URLSearchParams({
+          limit,
+          offset
+        })
+        if (repository) query.set("repository", repository)
+        if (phrase) query.set("phrase", phrase)
+        if (dateRange.from) query.set("from", dateRange.from)
+        if (dateRange.to) query.set("to", dateRange.to)
+        return get(`/api/statistics/resolved/entries?${query}`)
       }
     },
     maven: {
       content(gav) {
-        return get(`/${gav}`)
+        return get(`/${encodeArtifactPath(gav)}`)
       },
       details(gav) {
-        return get(`/api/maven/details/${gav || ""}`)
+        return get(`/api/maven/details/${encodeArtifactPath(gav || "")}`)
       },
       download(gav) {
-        return get(`/${gav}`, {
+        return get(`/${encodeArtifactPath(gav)}`, {
           responseType: "blob",
           ...defaultAuthorization(),
         })
       },
       deploy(gav, file, generateChecksums) {
-        return axios.put(createURL(`/${gav}`), file, {
+        return axios.put(createURL(`/${encodeArtifactPath(gav)}`), file, {
           headers: {
             "Content-Type": "application/octet-stream",
             "X-Generate-Checksums": generateChecksums,
@@ -93,7 +120,7 @@ const createClient = (defaultName, defaultSecret) => {
       },
       generatePom(gav, groupId, artifactId, version) {
         return axios.post(
-          createURL(`/api/maven/generate/pom/${gav}/${artifactId}-${version}.pom`),
+          createURL(`/api/maven/generate/pom/${encodeArtifactPath(gav)}/${encodeURIComponent(artifactId)}-${encodeURIComponent(version)}.pom`),
           {
             groupId,
             artifactId,
@@ -107,7 +134,7 @@ const createClient = (defaultName, defaultSecret) => {
         )
       },
       delete(gav) {
-        return axios.delete(createURL(`/${gav}`), {
+        return axios.delete(createURL(`/${encodeArtifactPath(gav)}`), {
           ...defaultAuthorization(),
         })
       }
@@ -186,5 +213,6 @@ const createClient = (defaultName, defaultSecret) => {
 
 export {
   createURL,
+  encodeArtifactPath,
   createClient
 }

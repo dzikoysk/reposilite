@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,28 +17,61 @@
 package com.reposilite.maven.specification
 
 import com.reposilite.ReposiliteSpecification
+import com.reposilite.configuration.shared.SharedConfigurationFacade
+import com.reposilite.maven.application.MavenSettings
 import io.javalin.Javalin
-import kotlinx.coroutines.Job
+import io.javalin.config.JavalinConfig
 
 internal abstract class MavenIntegrationSpecification : ReposiliteSpecification() {
 
-    protected suspend fun useProxiedHost(
-        repository: String,
+    protected fun useProxiedHost(
         gav: String,
         content: String,
         block: (String, String) -> Unit
     ) {
-        val serverStartedJob = Job()
+        val application = startProxiedHost { config ->
+            config.routes.head("/releases/$gav") { ctx -> ctx.result(content) }
+            config.routes.get("/releases/$gav") { ctx -> ctx.result(content) }
+        }
 
-        val application = Javalin.create { config ->
-            config.events.serverStarted { serverStartedJob.complete() }
-            config.routes.head("/$repository/$gav") { ctx -> ctx.result(content) }
-            config.routes.get("/$repository/$gav") { ctx -> ctx.result(content) }
-        }.start(reposilite.parameters.port + 1)
+        try {
+            block(gav, content)
+        } finally {
+            application.stop()
+        }
+    }
 
-        serverStartedJob.join()
-        block(gav, content)
-        application.stop()
+    protected fun startProxiedHost(
+        blockedGroups: List<String>? = null,
+        configure: (JavalinConfig) -> Unit,
+    ): Javalin {
+        val application = Javalin.create { config -> configure(config) }.start(0)
+
+        try {
+            val reference = "http://localhost:${application.port()}/releases"
+            useFacade<SharedConfigurationFacade>()
+                .getDomainSettings<MavenSettings>()
+                .update { settings ->
+                    settings.copy(
+                        repositories = settings.repositories.map { repository ->
+                            if (repository.id == "proxied" || repository.id == "proxied-stored") {
+                                repository.copy(
+                                    proxied = repository.proxied.map { mirror ->
+                                        mirror.copy(reference = reference, blockedGroups = blockedGroups ?: mirror.blockedGroups)
+                                    }
+                                )
+                            } else {
+                                repository
+                            }
+                        }
+                    )
+                }
+        } catch (exception: Exception) {
+            application.stop()
+            throw exception
+        }
+
+        return application
     }
 
 }

@@ -1,12 +1,37 @@
+<!--
+  ~ Copyright (c) 2020-2026 dzikoysk
+  ~
+  ~ Licensed under the Apache License, Version 2.0 (the "License");
+  ~ you may not use this file except in compliance with the License.
+  ~ You may obtain a copy of the License at
+  ~
+  ~     http://www.apache.org/licenses/LICENSE-2.0
+  ~
+  ~ Unless required by applicable law or agreed to in writing, software
+  ~ distributed under the License is distributed on an "AS IS" BASIS,
+  ~ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  ~ See the License for the specific language governing permissions and
+  ~ limitations under the License.
+  -->
+
 <template>
   <div :class="styles.arrayList.item">
-    <div @click="expandClicked" :class="toolbarClasses">
-      <div :class="styles.arrayList.itemLabel">{{ label }}</div>
+    <div :class="toolbarClasses">
+      <button
+        type="button"
+        class="flex-1 self-stretch text-left"
+        :aria-expanded="expanded"
+        :aria-label="`${expanded ? 'Collapse' : 'Expand'} ${label}`"
+        @click="expandClicked"
+      >
+        <span :class="styles.arrayList.itemLabel">{{ label }}</span>
+      </button>
       <button
         @click="moveUpClicked"
         :disabled="!moveUpEnabled"
         :class="styles.arrayList.itemMoveUp"
         type="button"
+        aria-label="Move item up"
       >
         ↑
       </button>
@@ -15,6 +40,7 @@
         :disabled="!moveDownEnabled"
         :class="styles.arrayList.itemMoveDown"
         type="button"
+        aria-label="Move item down"
       >
         ↓
       </button>
@@ -23,6 +49,7 @@
         class="font-mono text-xl"
         :class="styles.arrayList.itemDelete"
         type="button"
+        aria-label="Delete item"
       >
         x
       </button>
@@ -34,7 +61,7 @@
 </template>
 
 <script>
-import { classes } from '@dzikoysk/vue-vanilla'
+import { classes } from '@jsonforms/vue-vanilla'
 
 export default {
   name: 'array-list-element',

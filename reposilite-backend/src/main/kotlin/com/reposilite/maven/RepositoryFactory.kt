@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -20,13 +20,13 @@ import com.reposilite.auth.AuthenticationFacade
 import com.reposilite.journalist.Journalist
 import com.reposilite.maven.application.MirroredRepositorySettings
 import com.reposilite.maven.application.RepositorySettings
+import com.reposilite.repository.api.RepositoryIdentity
 import com.reposilite.shared.http.RemoteClientProvider
 import com.reposilite.shared.http.createHttpProxy
 import com.reposilite.status.FailureFacade
 import com.reposilite.storage.StorageFacade
 import java.nio.file.Path
 import java.nio.file.Paths
-import java.util.UUID
 
 internal class RepositoryFactory(
     private val journalist: Journalist,
@@ -41,27 +41,45 @@ internal class RepositoryFactory(
 
     private val repositoriesDirectory = Paths.get("repositories")
 
-    fun createRepository(repositoryName: String, configuration: RepositorySettings): Repository =
-        Repository(
-            name = repositoryName.ifEmpty { UUID.randomUUID().toString() },
-            visibility = configuration.visibility,
-            redeployment = configuration.redeployment,
-            preserveSnapshots = configuration.preserveSnapshots,
-            mirrorHosts = configuration.proxied.mapNotNull { createMirroredHostConfiguration(it) },
-            storageProvider =
-                storageFacade
-                    .createStorageProvider(
-                        journalist = journalist,
-                        failureFacade = failureFacade,
-                        workingDirectory = workingDirectory.resolve(repositoriesDirectory),
-                        repository = repositoryName,
-                        storageSettings = configuration.storageProvider,
-                    )
-                    ?: throw IllegalArgumentException("Unknown storage provider '${configuration.storageProvider.type}'"),
-            storagePolicy = configuration.storagePolicy,
-            metadataMaxAgeInSeconds = configuration.metadataMaxAge,
-            resolutionCacheMaxEntries = configuration.resolutionCacheMaxEntries,
-        )
+    fun createRepository(identity: RepositoryIdentity, configuration: RepositorySettings): Repository {
+        val resolutionCacheMissTtl = when {
+            configuration.resolutionCacheMissTtl >= 0 -> configuration.resolutionCacheMissTtl
+            else -> {
+                journalist.logger.warn("Repository '${configuration.id}' | Negative resolution cache miss TTL, using default value 0")
+                0L
+            }
+        }
+        val mirrorHosts = configuration.proxied.mapNotNull { createMirroredHostConfiguration(it) }
+        val storageProvider = storageFacade
+            .createStorageProvider(
+                journalist = journalist,
+                failureFacade = failureFacade,
+                workingDirectory = workingDirectory.resolve(repositoriesDirectory),
+                repository = identity.name,
+                storageSettings = configuration.storageProvider,
+            )
+            ?: throw IllegalArgumentException("Unknown storage provider '${configuration.storageProvider.type}'")
+
+        return try {
+            Repository(
+                identity = identity,
+                visibility = configuration.visibility,
+                redeployment = configuration.redeployment,
+                preserveSnapshots = configuration.preserveSnapshots,
+                mirrorHosts = mirrorHosts,
+                storageProvider = storageProvider,
+                storagePolicy = configuration.storagePolicy,
+                metadataMaxAgeInSeconds = configuration.metadataMaxAge,
+                parallelMetadataLookup = configuration.parallelMetadataLookup,
+                resolutionCacheMaxEntries = configuration.resolutionCacheMaxEntries,
+                resolutionCacheLevel = configuration.resolutionCacheLevel,
+                resolutionCacheMissTtlInSeconds = resolutionCacheMissTtl,
+            )
+        } catch (exception: Exception) {
+            runCatching { storageProvider.shutdown() }
+            throw exception
+        }
+    }
 
     private fun createMirroredHostConfiguration(configurationSource: MirroredRepositorySettings): MirrorHost? {
         val name = configurationSource.reference.trim()
@@ -86,7 +104,8 @@ internal class RepositoryFactory(
                 configurationSource.httpProxy
                     .takeIf { it.isNotEmpty() }
                     ?.let { createHttpProxy(it) }
-                    .let { remoteClientProvider.createClient(failureFacade, it) }
+                    ?.let { remoteClientProvider.createClient(it) }
+                    ?: remoteClientProvider.defaultClient
         }
 
         return MirrorHost(host, configurationSource, remoteClient)

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -20,6 +20,7 @@ import com.reposilite.journalist.backend.InMemoryLogger
 import com.reposilite.status.FailureFacade
 import com.reposilite.storage.api.DirectoryInfo
 import com.reposilite.storage.api.toLocation
+import com.reposilite.storage.s3.S3Signer
 import com.reposilite.storage.s3.S3StorageProviderSettings
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
@@ -30,6 +31,7 @@ import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.utility.DockerImageName
+import panda.std.ResultAssertions.assertError
 import panda.std.ResultAssertions.assertOk
 import java.io.File
 
@@ -60,7 +62,8 @@ internal class S3StorageProviderIntegrationTest : StorageProviderIntegrationTest
                 endpoint = "http://${floci.host}:${floci.getMappedPort(4566)}",
                 accessKey = "test",
                 secretKey = "test",
-                region = "us-east-1"
+                region = "us-east-1",
+                signer = S3Signer.LEGACY_V4,
             )
         )!!
     }
@@ -100,6 +103,54 @@ internal class S3StorageProviderIntegrationTest : StorageProviderIntegrationTest
         assertOk(beta.putFile(artifact, "beta".toByteArray().inputStream()))
         assertThat(String(assertOk(alpha.getFile(artifact)).readBytes())).isEqualTo("alpha")
         assertThat(String(assertOk(beta.getFile(artifact)).readBytes())).isEqualTo("beta")
+    }
+
+    @Test
+    fun `should list a prefixed repository root that has an S3 directory marker`() {
+        val releases = storageProvider(repository = "releases")
+        assertOk(releases.putFile("/com/example/artifact.jar".toLocation(), "data".byteInputStream()))
+        assertOk(releases.putFile("/".toLocation(), ByteArray(0).inputStream()))
+
+        val details = assertOk(releases.getFileDetails("/".toLocation()))
+
+        assertThat(details).isInstanceOf(DirectoryInfo::class.java)
+        assertThat((details as DirectoryInfo).files.map { it.name }).containsExactly("com")
+    }
+
+    @Test
+    fun `should return directory details for an empty repository root`() {
+        val empty = storageProvider(repository = "empty")
+
+        val details = assertOk(empty.getFileDetails("/".toLocation()))
+
+        assertThat(details).isInstanceOf(DirectoryInfo::class.java)
+        assertThat((details as DirectoryInfo).files).isEmpty()
+    }
+
+    @Test
+    fun `should return directory details for an empty directory marker`() {
+        val repository = storageProvider(repository = "directory-markers")
+        val markerWriter = storageProvider(
+            repository = "marker-writer",
+            prefix = "reposilite/directory-markers/empty",
+            sharedBucket = false
+        )
+        assertOk(markerWriter.putFile("/".toLocation(), ByteArray(0).inputStream()))
+
+        val details = assertOk(repository.getFileDetails("/empty".toLocation()))
+
+        assertThat(details).isInstanceOf(DirectoryInfo::class.java)
+        assertThat((details as DirectoryInfo).files).isEmpty()
+    }
+
+    @Test
+    fun `should return not found for a missing nested directory`() {
+        val repository = storageProvider(repository = "missing-directory")
+
+        val response = repository.getFileDetails("/missing".toLocation())
+
+        assertError(response)
+        assertThat(response.error.status).isEqualTo(404)
     }
 
     @Test

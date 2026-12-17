@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -116,7 +116,7 @@ internal class SqlAccessTokenRepository(
 
     override fun saveAccessToken(accessToken: AccessToken): AccessToken =
         transaction(database) {
-            when (getIdByName(accessToken.name)) {
+            when (accessToken.identifier.value) {
                 UNINITIALIZED_ENTITY_ID -> createAccessToken(accessToken)
                 else -> updateAccessToken(accessToken)
             }

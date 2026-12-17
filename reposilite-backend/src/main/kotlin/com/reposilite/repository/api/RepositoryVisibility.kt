@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,10 +14,13 @@
  * limitations under the License.
  */
 
-package com.reposilite.maven
+package com.reposilite.repository.api
 
 enum class RepositoryVisibility {
     PUBLIC,
+
+    /** Files can be downloaded without credentials, but browsing requires permission. */
     HIDDEN,
+
     PRIVATE
 }

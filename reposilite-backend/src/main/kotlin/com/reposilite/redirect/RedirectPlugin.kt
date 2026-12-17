@@ -1,3 +1,19 @@
+/*
+ * Copyright (c) 2020-2026 dzikoysk
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.reposilite.redirect
 
 import com.reposilite.configuration.local.LocalConfiguration
@@ -40,17 +56,15 @@ class RedirectPlugin : ReposilitePlugin() {
             ?.storageProvider
             ?.getFiles(Location.of("/"))
             ?.orNull()
-            ?.map {
-                logger.info("Redirecting /${it.getSimpleName()}/<gav> to /$redirectTo/${it.getSimpleName()}/<gav>")
+            ?.map { root ->
+                logger.info("Redirecting /${root.getSimpleName()}/<gav> to /$redirectTo/${root.getSimpleName()}/<gav>")
 
-                ReposiliteRoute<Unit>("/${it.getSimpleName()}/<gav>", HEAD, GET) {
+                ReposiliteRoute<Unit>("/${root.getSimpleName()}/<gav>", HEAD, GET) {
                     accessed {
-                        mavenEndpoints.findFile(
-                            ctx = ctx,
-                            identifier = this?.identifier,
-                            repository = redirectTo,
-                            gav = it.resolve(requireParameter("gav"))
-                        )
+                        val identifier = this?.identifier
+                        with(mavenEndpoints) {
+                            requireGav { gav -> findFile(ctx, identifier, redirectTo, root.resolve(gav)) }
+                        }
                     }
                 }
             }

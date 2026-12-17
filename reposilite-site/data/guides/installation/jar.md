@@ -32,6 +32,15 @@ To launch Reposilite with defined amount of RAM, use `-Xmx` parameter, for insta
 $ java -Xmx32M -jar reposilite.jar
 ```
 
+### Running with JBang
+
+With [JBang](https://www.jbang.dev/), you can start Reposilite without downloading the JAR or installing Java yourself.
+JBang downloads the JAR and uses Java 21 or newer if it's already installed. Otherwise, it downloads a compatible JDK.
+
+```bash
+$ jbang reposilite@reposilite-playground
+```
+
 ### Interactive CLI
 
 Reposilite exposes interactive console directly in a terminal and it awaits for an input.

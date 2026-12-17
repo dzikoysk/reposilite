@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -22,6 +22,7 @@ import com.reposilite.shared.ErrorResponse
 import com.reposilite.shared.badRequestError
 import com.reposilite.shared.internalServerError
 import com.reposilite.shared.notFoundError
+import com.reposilite.shared.stream.SizedInputStream
 import com.reposilite.status.FailureFacade
 import com.reposilite.storage.StorageProvider
 import com.reposilite.storage.api.DirectoryInfo
@@ -33,10 +34,13 @@ import com.reposilite.storage.api.UNKNOWN_LENGTH
 import io.javalin.http.ContentType
 import io.javalin.http.ContentType.APPLICATION_OCTET_STREAM
 import io.javalin.http.ContentType.Companion.OCTET_STREAM
+import io.javalin.http.HttpStatus.NOT_FOUND
 import panda.std.Result
+import panda.std.Result.error
 import panda.std.Result.ok
 import panda.std.asSuccess
 import panda.std.letIf
+import software.amazon.awssdk.core.exception.SdkException
 import software.amazon.awssdk.core.sync.RequestBody
 import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.model.BucketAlreadyExistsException
@@ -51,6 +55,7 @@ import software.amazon.awssdk.services.s3.model.ListObjectsV2Request
 import software.amazon.awssdk.services.s3.model.NoSuchBucketException
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException
 import software.amazon.awssdk.services.s3.model.PutObjectRequest
+import software.amazon.awssdk.services.s3.model.S3Exception
 import software.amazon.awssdk.services.s3.model.S3Object
 import java.io.File
 import java.io.IOException
@@ -105,24 +110,31 @@ class S3StorageProvider(
             // ~ https://github.com/aws/aws-sdk-java-v2/issues/37
             val temporary = File.createTempFile("reposilite-", "-s3-put")
 
-            temporary.outputStream().use { destination ->
-                data.copyTo(destination)
-            }
-
             try {
-                val builder = PutObjectRequest.builder()
-                builder.bucket(bucket)
-                builder.key(location.toBucketKey())
-                builder.contentType(ContentType.mimeTypeByExtension(location.getExtension()) ?: OCTET_STREAM)
-                builder.contentLength(temporary.length())
-                s3.putObject(builder.build(), RequestBody.fromFile(temporary))
-                ok(Unit)
-            } catch (ioException: IOException) {
-                failureFacade.throwException("S3 Storage Provider failed with IO Exception", ioException)
-                internalServerError("Failed to write $location")
+                // Source stream failures belong to the caller, as in FileSystemStorageProvider
+                temporary.outputStream().use { destination ->
+                    data.copyTo(destination)
+                }
+                upload(location, temporary)
             } finally {
                 temporary.delete()
             }
+        }
+
+    private fun upload(location: Location, file: File): Result<Unit, ErrorResponse> =
+        try {
+            val builder = PutObjectRequest.builder()
+            builder.bucket(bucket)
+            builder.key(location.toBucketKey())
+            builder.contentType(ContentType.mimeTypeByExtension(location.getExtension()) ?: OCTET_STREAM)
+            builder.contentLength(file.length())
+            s3.putObject(builder.build(), RequestBody.fromFile(file))
+            ok(Unit)
+        } catch (exception: SdkException) {
+            storageFailure("PUT object", exception)
+        } catch (ioException: IOException) {
+            failureFacade.throwException("S3 Storage Provider failed with IO Exception", ioException)
+            internalServerError("Failed to write $location")
         }
 
     override fun getFile(location: Location): Result<InputStream, ErrorResponse> =
@@ -130,19 +142,35 @@ class S3StorageProvider(
             val request = GetObjectRequest.builder()
             request.bucket(bucket)
             request.key(location.toBucketKey())
-            s3.getObject(request.build()).asSuccess()
-            // val bytes = ByteArray(Math.toIntExact(response.response().contentLength()))
-            // response.read(bytes)
+            val body = s3.getObject(request.build())
+            val length = body.response().contentLength()
+            when (length) {
+                null -> body
+                else -> SizedInputStream(body, length)
+            }.asSuccess()
         } catch (_: NoSuchKeyException) {
             notFoundError("File not found: $location")
-        } catch (_: IOException) {
-            notFoundError("File not found: $location")
+        } catch (exception: S3Exception) {
+            when (exception.statusCode()) {
+                NOT_FOUND.code -> notFoundError("File not found: $location")
+                else -> storageFailure("GET object", exception)
+            }
+        } catch (exception: Exception) {
+            storageFailure("GET object", exception)
         }
 
     override fun getFileDetails(location: Location): Result<FileDetails, ErrorResponse> =
-        head(location)
-            .map { toDocumentInfo(location, it) }
-            .flatMapErr { listDirectoryDetails(location) }
+        when (location) {
+            Location.empty() -> listDirectoryDetails(location)
+            else -> head(location)
+                .map { toDocumentInfo(location, it) }
+                .flatMapErr { headError ->
+                    when (headError.status) {
+                        NOT_FOUND.code -> listDirectoryDetails(location)
+                        else -> error(headError)
+                    }
+                }
+        }
 
     private fun listDirectoryDetails(location: Location): Result<FileDetails, ErrorResponse> =
         listDirectory(
@@ -243,25 +271,30 @@ class S3StorageProvider(
         onFile: (S3Object) -> T?,
     ): Result<List<T>, ErrorResponse> =
         try {
+            val directoryPrefix = location.toBucketDirectoryPrefix()
             val request =
                 ListObjectsV2Request
                     .builder()
                     .bucket(bucket)
-                    .prefix(location.toBucketDirectoryPrefix())
+                    .prefix(directoryPrefix)
                     .delimiter("/")
                     .build()
 
             val pages = s3.listObjectsV2Paginator(request).toList()
             val directories = pages.flatMap { it.commonPrefixes() }.mapNotNull(onDirectory)
-            val files = pages.flatMap { it.contents() }.mapNotNull(onFile)
+            val contents = pages.flatMap { it.contents() }
+            val hasDirectoryMarker = contents.any { it.key() == directoryPrefix }
+            val files = contents
+                .filterNot { it.key() == directoryPrefix }
+                .mapNotNull(onFile)
             val entries = directories + files
 
             when {
-                entries.isEmpty() -> notFoundError("Directory not found or is empty")
+                entries.isEmpty() && location != Location.empty() && !hasDirectoryMarker -> notFoundError("Directory not found")
                 else -> entries.asSuccess()
             }
         } catch (exception: Exception) {
-            internalServerError(exception.localizedMessage)
+            storageFailure("LIST objects", exception)
         }
 
     override fun getLastModifiedTime(location: Location): Result<FileTime, ErrorResponse> =
@@ -280,9 +313,20 @@ class S3StorageProvider(
             s3.headObject(request.build()).asSuccess()
         } catch (ignored: NoSuchKeyException) {
             notFoundError(ignored.message ?: "File not found")
+        } catch (exception: S3Exception) {
+            // HEAD has no error body, so a missing key may come back as a bare 404
+            when (exception.statusCode()) {
+                NOT_FOUND.code -> notFoundError(exception.message ?: "File not found")
+                else -> storageFailure("HEAD object", exception)
+            }
         } catch (exception: Exception) {
-            internalServerError(exception.message ?: "Generic exception")
+            storageFailure("HEAD object", exception)
         }
+
+    private fun <T> storageFailure(operation: String, exception: Exception): Result<T, ErrorResponse> {
+        failureFacade.throwException("S3 Storage Provider failed to $operation", exception)
+        return internalServerError("S3 storage operation failed")
+    }
 
     override fun exists(location: Location): Boolean =
         head(location)

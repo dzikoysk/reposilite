@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,26 +18,31 @@ package com.reposilite.maven.infrastructure
 
 import com.reposilite.frontend.FrontendFacade
 import com.reposilite.maven.MavenFacade
+import com.reposilite.maven.Repository
 import com.reposilite.maven.api.DeleteRequest
 import com.reposilite.maven.api.DeployRequest
 import com.reposilite.maven.api.LookupRequest
+import com.reposilite.repository.infrastructure.createDirectoryIndexPage
+import com.reposilite.shared.ContextDsl
 import com.reposilite.shared.ErrorResponse
-import com.reposilite.shared.extensions.resultAttachment
+import com.reposilite.shared.extensions.attachmentHeaders
 import com.reposilite.shared.extensions.uri
+import com.reposilite.shared.stream.contentLength
 import com.reposilite.storage.api.DirectoryInfo
 import com.reposilite.storage.api.DocumentInfo
-import com.reposilite.storage.api.FileType
 import com.reposilite.storage.api.Location
 import com.reposilite.token.AccessTokenIdentifier
+import com.reposilite.token.api.AccessTokenDto
 import com.reposilite.web.api.ReposiliteRoute
 import io.javalin.community.routing.Route.DELETE
 import io.javalin.community.routing.Route.GET
 import io.javalin.community.routing.Route.HEAD
 import io.javalin.community.routing.Route.POST
 import io.javalin.community.routing.Route.PUT
-import io.javalin.http.ContentType
 import io.javalin.http.Context
+import io.javalin.http.HandlerType.HEAD as HEAD_METHOD
 import io.javalin.openapi.ContentType.FORM_DATA_MULTIPART
+import io.javalin.openapi.ContentType.HTML
 import io.javalin.openapi.HttpMethod
 import io.javalin.openapi.OpenApi
 import io.javalin.openapi.OpenApiContent
@@ -55,6 +60,25 @@ internal class MavenEndpoints(
 ) : MavenRoutes(mavenFacade) {
 
     @OpenApi(
+        path = "/{repository}",
+        methods = [HttpMethod.GET, HttpMethod.HEAD],
+        tags = ["Maven"],
+        summary = "Browse the repository root",
+        pathParams = [
+            OpenApiParam(name = "repository", description = "Destination repository", required = true)
+        ],
+        responses = [
+            OpenApiResponse(status = "200", description = "Returns the repository directory index", content = [OpenApiContent(type = HTML)]),
+            OpenApiResponse(status = "404", description = "Returns 404 if the repository does not exist")
+        ]
+    )
+    private val browseRepositoryRoot = ReposiliteRoute<Unit>("/{repository}", HEAD, GET) {
+        accessed {
+            findFile(ctx, this?.identifier, requireParameter("repository"), Location.empty())
+        }
+    }
+
+    @OpenApi(
         path = "/{repository}/{gav}",
         methods = [HttpMethod.GET],
         tags = ["Maven"],
@@ -62,14 +86,14 @@ internal class MavenEndpoints(
         description = "The route may return various responses to properly handle Maven specification and frontend application using the same path.",
         pathParams = [
             OpenApiParam(name = "repository", description = "Destination repository", required = true),
-            OpenApiParam(name = "gav", description = "Artifact path qualifier", required = true, allowEmptyValue = true)
+            OpenApiParam(name = "gav", description = "Artifact path qualifier", required = true)
         ],
         responses = [
             OpenApiResponse(status = "200", description = "Input stream of requested file", content = [OpenApiContent(type = FORM_DATA_MULTIPART)]),
             OpenApiResponse(status = "404", description = "Returns 404 (for Maven) with frontend (for user) as a response if requested resource is not located in the current repository")
         ]
     )
-    private val findFile = ReposiliteRoute<Unit>("/{repository}/<gav>", HEAD, GET) {
+    private val findFileRoute = ReposiliteRoute<Unit>("/{repository}/<gav>", HEAD, GET) {
         accessed {
             requireGav { gav ->
                 findFile(ctx, this?.identifier, requireParameter("repository"), gav)
@@ -84,23 +108,28 @@ internal class MavenEndpoints(
         return allDetails.flatMap { details ->
             when (details) {
                 is DocumentInfo ->
-                    mavenFacade.findData(request).map { data ->
-                        ctx.resultAttachment(
+                    when (ctx.method()) {
+                        HEAD_METHOD -> details.contentLength.asSuccess()
+                        else -> mavenFacade.findData(request).map { data ->
+                            ctx.result(data)
+                            data.contentLength
+                        }
+                    }.map { contentLength ->
+                        ctx.attachmentHeaders(
                             name = details.name,
                             contentType = details.contentType,
-                            contentLength = details.contentLength,
+                            contentLength = contentLength,
                             lastTimeModified = details.lastModifiedTime,
                             compressionStrategy = compressionStrategy,
                             cache = mavenFacade.acceptsCachingOf(request),
-                            data = data,
                         )
                     }
                 is DirectoryInfo -> {
                     ctx.html(
                         createDirectoryIndexPage(
-                            basePath = frontendFacade.formattedBasePath.get(),
+                            basePath = frontendFacade.resolveBasePath(ctx.header(frontendFacade.forwardedPrefixHeader.get())),
                             uri = ctx.uri(),
-                            authenticatedFiles = mavenFacade.getAvailableFiles(request, details),
+                            visibleFiles = mavenFacade.getAvailableFiles(request, details),
                         )
                     )
                     Unit.asSuccess()
@@ -110,7 +139,14 @@ internal class MavenEndpoints(
             }
         }
         .onError {
-            ctx.status(it.status).html(frontendFacade.createNotFoundPage(ctx.uri(), it.message))
+            ctx.status(it.status).html(
+                frontendFacade.createErrorPage(
+                    status = it.status,
+                    originUri = ctx.uri(),
+                    details = it.message,
+                    forwardedPrefix = ctx.header(frontendFacade.forwardedPrefixHeader.get()),
+                ),
+            )
             mavenFacade.logger.debug("FIND | Could not find file due to $it")
         }
     }
@@ -135,15 +171,10 @@ internal class MavenEndpoints(
         ]
     )
     private val deployFile = ReposiliteRoute<Unit>("/{repository}/<gav>", POST, PUT) {
-        authorized {
-            requireGav { gav ->
-                requireRepository { repository ->
-                    response = DeployRequest(repository, gav, getSessionIdentifier(), ctx.bodyInputStream(), ctx.header(X_GENERATE_CHECKSUMS) == "true")
-                        .let { request -> mavenFacade.deployFile(request) }
-                        .onError { error -> logger.debug("Cannot deploy artifact due to: ${error.message}") }
-                }
-            }
-
+        authorizedArtifact { repository, gav ->
+            DeployRequest(repository, gav, getSessionIdentifier(), ctx.bodyInputStream(), ctx.header(X_GENERATE_CHECKSUMS) == "true")
+                .let { request -> mavenFacade.deployFile(request) }
+                .onError { error -> logger.debug("Cannot deploy artifact due to: ${error.message}") }
         }
     }
 
@@ -158,15 +189,21 @@ internal class MavenEndpoints(
         ]
     )
     private val deleteFile = ReposiliteRoute<Unit>("/{repository}/<gav>", DELETE) {
-        authorized {
+        authorizedArtifact { repository, gav ->
+            mavenFacade.deleteFile(DeleteRequest(identifier, repository, gav, getSessionIdentifier()))
+        }
+    }
+
+    private fun ContextDsl<Unit>.authorizedArtifact(action: AccessTokenDto.(Repository, Location) -> Result<Unit, ErrorResponse>) {
+        authenticated {
             requireGav { gav ->
-                requireRepository { repository ->
-                    response = mavenFacade.deleteFile(DeleteRequest(this.identifier, repository, gav, getSessionIdentifier()))
+                authorized(requireParameter("repository"), gav) {
+                    requireRepository { repository -> response = action(repository, gav) }
                 }
             }
         }
     }
 
-    override val routes = routes(findFile, deployFile, deleteFile)
+    override val routes = routes(browseRepositoryRoot, findFileRoute, deployFile, deleteFile)
 
 }

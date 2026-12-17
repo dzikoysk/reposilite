@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -46,12 +46,14 @@ internal class ConsoleThread(
                 continue
             }
 
+            val preparedCommand = commandExecutor.prepare(command)
+
             runCatching {
                 commandExecutor.logger.info("")
-                commandExecutor.execute(command)
+                preparedCommand.execute()
                 commandExecutor.logger.info("")
             }.onFailure {
-                failureFacade.throwException("Command: $command", it)
+                failureFacade.throwException("Command: ${preparedCommand.redactedCommand}", it)
             }
         } while (!isInterrupted && input.hasNextLine())
     }

@@ -1,8 +1,25 @@
+/*
+ * Copyright (c) 2020-2026 dzikoysk
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import {computed, markRaw, ref, toRaw} from 'vue'
 import { useSession } from './session'
 import { createToast } from 'mosha-vue-toastify'
-import { createAjv } from '@jsonforms/core'
-import { vanillaRenderers } from '@dzikoysk/vue-vanilla'
+import { vanillaRenderers } from '@jsonforms/vue-vanilla'
+import Ajv2020 from 'ajv/dist/2020'
+import addFormats from 'ajv-formats'
 import { default as ObjectRenderer, tester as objectTester } from '../components/renderers/ObjectRenderer.vue'
 import { default as AllOfRenderer, tester as allOfTester } from '../components/renderers/AllOfRenderer.vue'
 import { default as ArrayListRenderer, tester as arrayListTester } from '../components/renderers/ArrayListRenderer.vue'
@@ -15,32 +32,33 @@ const domains = ref([])
 const schemas = ref({})
 const configurations = ref({})
 const selectedDomain = ref('')
-    
+const isLoading = ref(false)
+
 const fetchConfiguration = () => {
+  isLoading.value = true
   return client.value.settings.domains()
-    .then(domainsResponse => domains.value = domainsResponse.data)
-    .then(() => Promise.all(domains.value.map(domain =>
-      client.value.settings.schema(domain)
-        .then(schemaResponse => schemas.value[domain] = schemaResponse.data)
-        .then(() => client.value.settings.fetch(domain))
-        .then(configurationResponse => configurations.value[domain] = configurationResponse.data)))
+    .then(domainsResponse =>
+      Promise.all(domainsResponse.data.map(domain =>
+        client.value.settings.schema(domain)
+          .then(schemaResponse => schemas.value[domain] = schemaResponse.data)
+          .then(() => client.value.settings.fetch(domain))
+          .then(configurationResponse => configurations.value[domain] = configurationResponse.data)
+      )).then(() => domains.value = domainsResponse.data)
     )
     .then(() => selectedDomain.value = domains.value[0])
     .then(() => createToast('Configuration loaded', { type: 'success' }))
     .catch(error => createToast(`${error || ''}`, { type: 'danger' }))
+    .finally(() => isLoading.value = false)
 }
 
-const updateConfiguration = () => {
-  const updates = domains.value.map(domain => {
+const updateConfiguration = () =>
+  Promise.all(domains.value.map(domain =>
     client.value.settings.update(domain, toRaw(configurations.value[domain]))
       .then(() => client.value.settings.fetch(domain))
-      .then(response => { configurations[domain] = response.data })
-  })
-
-  return Promise.all(updates)
+      .then(response => configurations.value[domain] = response.data)
+  ))
     .then(() => createToast('Configuration updated', { type: 'success' }))
-    .catch(error => createToast(`Failed to update ${error.join(', ')}`, { type: 'danger' }))
-}
+    .catch(error => createToast(`${error || ''}`, { type: 'danger' }))
 
 const renderers = markRaw([
   { tester: arrayListTester, renderer: ArrayListRenderer },
@@ -60,7 +78,11 @@ const renderers = markRaw([
 ])
 
 const configurationValidator = computed(() => {
-  const ajv = createAjv({
+  const ajv = new Ajv2020({
+    allErrors: true,
+    verbose: true,
+    strict: false,
+    addUsedSchema: false,
     useDefaults: true,
     removeAdditional: false,
     formats: {
@@ -72,6 +94,7 @@ const configurationValidator = computed(() => {
       'repositories.proxied.allowedGroups': /^(\w+\.)*\w+$/,
     }
   })
+  addFormats(ajv)
   ajv.addFormat("repositories.id", {
     type: "string",
     validate: (value) => !value.endsWith(' ')
@@ -88,6 +111,7 @@ export function useConfiguration() {
     domains,
     configurations,
     schemas,
-    selectedDomain
+    selectedDomain,
+    isLoading
   }
 }

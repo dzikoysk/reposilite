@@ -1,5 +1,5 @@
 <!--
-  - Copyright (c) 2023 dzikoysk
+  - Copyright (c) 2020-2026 dzikoysk
   -
   - Licensed under the Apache License, Version 2.0 (the "License");
   - you may not use this file except in compliance with the License.
@@ -15,7 +15,10 @@
   -->
 
 <template>
-  <div class="mx-2 py-1.5 rounded-full font-bold px-6 text-sm max-h-35px min-w-93px default-button">
+  <button
+    type="button"
+    class="mx-2 py-1.5 rounded-full font-bold px-6 text-sm max-h-35px min-w-93px default-button"
+  >
     <slot/>
-  </div>
+  </button>
 </template>

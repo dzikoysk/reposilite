@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,6 +24,12 @@ import { visualizer } from "rollup-plugin-visualizer"
 export default defineConfig({
   server: {
     port: 8888,
+    watch: {
+      ignored: [
+        "**/.gradle/**",
+        "**/build/**",
+      ],
+    },
   },
   plugins: [
     vue(),

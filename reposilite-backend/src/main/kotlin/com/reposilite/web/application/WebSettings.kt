@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,11 +24,20 @@ import io.javalin.openapi.JsonSchema
 @Doc(title = "Web", description = "General web settings")
 data class WebSettings(
     @get:Doc(title = "Forwarded IP", description = """
-        Any kind of proxy services change real ip.
-        The origin ip should be available in one of the headers. <br />
+        Leave empty to use the connection's IP address. Set a header name only when all requests
+        go through a proxy that overwrites that header with a single client IP address.
+        For X-Forwarded-For, the proxy can also append the client IP as the last address. <br />
         Nginx: X-Forwarded-For <br />
         Cloudflare: CF-Connecting-IP <br />
-        Popular: X-Real-IP
+        Common alternative: X-Real-IP
     """)
-    val forwardedIp: String = "X-Forwarded-For",
+    val forwardedIp: String = "",
+    @get:Doc(title = "Forwarded Prefix Header", description = """
+        Name of the header a reverse proxy uses to advertise the sub-path Reposilite is mounted under
+        (e.g. X-Forwarded-Prefix). When set, requests carrying it render the repository index and 404
+        links under the configured base path, while direct requests render them at the root, so a single
+        instance works both ways. Leave empty to disable. <br />
+        Standard: X-Forwarded-Prefix
+    """)
+    val forwardedPrefix: String = "",
 ) : SharedSettings

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,6 +17,8 @@
 //import io.gitlab.arturbosch.detekt.Detekt
 //import io.gitlab.arturbosch.detekt.DetektCreateBaselineTask
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 import org.apache.tools.ant.filters.ReplaceTokens
 import org.jetbrains.kotlin.gradle.tasks.KaptGenerateStubs
 
@@ -24,8 +26,8 @@ plugins {
     jacoco
     kotlin("jvm")
     kotlin("kapt")
-    id("com.coditory.integration-test") version "2.2.5"
-    id("com.gradleup.shadow") version "9.4.2"
+    id("com.coditory.integration-test") version "2.2.6"
+    id("com.gradleup.shadow")
 //    id("io.gitlab.arturbosch.detekt").version("1.22.0")
 }
 
@@ -39,22 +41,34 @@ dependencies {
 //    val detekt = "1.23.5"
 //    detektPlugins("io.gitlab.arturbosch.detekt:detekt-formatting:$detekt")
 
-    val kotlin = "2.4.0"
+    val kotlin = "2.4.21"
     implementation("org.jetbrains.kotlin:kotlin-reflect:$kotlin")
     implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8:$kotlin")
 
-    val javalin = "7.2.2"
+    val javalin = "7.3.0"
     api("io.javalin:javalin:$javalin") {
         exclude(group = "org.eclipse.jetty", module = "jetty-server")
         exclude(group = "org.eclipse.jetty", module = "jetty-http")
     }
     api("io.javalin.community.ssl:javalin-ssl:$javalin")
 
-    val javalinOpenApi = "7.2.2"
+    val javalinOpenApi = "7.3.0"
     api("io.javalin.community.openapi:javalin-openapi-plugin:$javalinOpenApi")
     kapt("io.javalin.community.openapi:openapi-annotation-processor:$javalinOpenApi")
 
-    val javalinRouting = "7.2.2"
+    constraints {
+        kapt("ch.qos.logback:logback-classic:1.6.8") {
+            because("The OpenAPI processor pulls Logback versions affected by deserialization advisories")
+        }
+        kapt("org.mozilla:rhino:1.9.2") {
+            because("The OpenAPI processor pulls Rhino 1.7.7.2, affected by GHSA-3w8q-xq97-5j7x")
+        }
+        kapt("com.google.guava:guava:33.8.0-jre") {
+            because("The OpenAPI processor pulls Guava versions affected by CVE-2026-102554")
+        }
+    }
+
+    val javalinRouting = "7.3.0"
     api("io.javalin.community.routing:routing-dsl:$javalinRouting")
 
     val bcrypt = "0.10.2"
@@ -73,62 +87,61 @@ dependencies {
     kapt("info.picocli:picocli-codegen:$picocli")
     api("info.picocli:picocli:$picocli")
 
-    val awssdk = "2.46.3"
+    val awssdk = "2.59.15"
     implementation(platform("software.amazon.awssdk:bom:$awssdk"))
-    implementation("software.amazon.awssdk:s3:$awssdk")
+    // Reposilite only uses synchronous S3/STS operations, so prefer the lightweight JDK transport.
+    implementation("software.amazon.awssdk:s3:$awssdk") {
+        exclude(group = "software.amazon.awssdk", module = "apache5-client")
+        exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
+    }
     // STS is needed so it Web Identity Tokens can be used
     // See https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts-minimum-sdk.html
-    implementation("software.amazon.awssdk:sts:$awssdk")
+    implementation("software.amazon.awssdk:sts:$awssdk") {
+        exclude(group = "software.amazon.awssdk", module = "apache5-client")
+        exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
+    }
+    implementation("software.amazon.awssdk:url-connection-client:$awssdk")
 
     val awsSdkV1 = "1.12.797"
     testImplementation("com.amazonaws:aws-java-sdk-s3:$awsSdkV1")
 
-    implementation("com.github.ben-manes.caffeine:caffeine:3.2.4")
+    implementation("com.github.ben-manes.caffeine:caffeine:3.3.1")
 
-    val exposed = "1.3.0"
+    val exposed = "1.6.1"
     api("org.jetbrains.exposed:exposed-core:$exposed")
     api("org.jetbrains.exposed:exposed-dao:$exposed")
     api("org.jetbrains.exposed:exposed-jdbc:$exposed")
     api("org.jetbrains.exposed:exposed-java-time:$exposed")
 
     // Drivers
-    implementation("com.zaxxer:HikariCP:7.0.2")
-    implementation("org.xerial:sqlite-jdbc:3.49.1.0") // note: 3.50.3.0 is broken
-    implementation("org.mariadb.jdbc:mariadb-java-client:3.5.8")
-    implementation("org.postgresql:postgresql:42.7.11")
-    implementation("com.h2database:h2:2.3.232")
-    implementation("com.mysql:mysql-connector-j:9.7.0") {
+    implementation("com.zaxxer:HikariCP:7.1.0")
+    implementation("org.xerial:sqlite-jdbc:3.54.1.0")
+    implementation("org.mariadb.jdbc:mariadb-java-client:3.5.11")
+    implementation("org.postgresql:postgresql:42.7.15")
+    implementation("com.h2database:h2:2.5.252")
+    implementation("com.mysql:mysql-connector-j:26.10.0") {
         exclude(group = "com.google.protobuf", module = "protobuf-java")
     }
-    implementation("com.google.protobuf:protobuf-java:4.35.0")
+    implementation("com.google.protobuf:protobuf-java:4.36.2")
 
-    val jackson = "2.21.3"
+    val jackson = "2.23.0"
+    kapt(platform("com.fasterxml.jackson:jackson-bom:$jackson"))
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin:$jackson")
     implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310:$jackson")
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-xml:$jackson")
 
-    // Pinned at 4.x: jsonschema-generator 5.x requires Jackson 3.x (full tools.jackson.* package rename); we're on Jackson 2.21.x.
+    // Pinned at 4.x: jsonschema-generator 5.x requires Jackson 3.x (full tools.jackson.* package rename); we're on Jackson 2.x.
     val jsonSchema = "4.38.0"
     implementation("com.github.victools:jsonschema-generator:$jsonSchema")
 
-    val httpClient = "2.1.0"
-    implementation("com.google.http-client:google-http-client:$httpClient") {
-        exclude(group = "commons-codec", module = "commons-codec")
-        exclude(group = "com.google.guava", module = "guava")
-    }
-    api("commons-codec:commons-codec:1.22.0")
-    api("com.google.guava:guava:33.6.0-android")
-    testImplementation("com.google.http-client:google-http-client-jackson2:$httpClient")
-
-    val jansi = "2.4.3"
-    implementation("org.fusesource.jansi:jansi:$jansi")
+    api("commons-codec:commons-codec:1.23.0")
 
     val journalist = "1.0.12"
     api("com.reposilite:journalist:$journalist")
     implementation("com.reposilite:journalist-slf4j:$journalist")
     implementation("com.reposilite:journalist-tinylog:$journalist")
 
-    val tinylog = "2.7.0"
+    val tinylog = "2.8.1"
     implementation("org.tinylog:slf4j-tinylog:$tinylog")
     implementation("org.tinylog:tinylog-api:$tinylog")
     implementation("org.tinylog:tinylog-impl:$tinylog")
@@ -143,18 +156,18 @@ dependencies {
     }
     testImplementation("org.apache.commons:commons-compress:1.28.0")
 
-    val ldap = "7.0.4"
+    val ldap = "7.0.6"
     testImplementation("com.unboundid:unboundid-ldapsdk:$ldap")
 }
 
 tasks.withType<ShadowJar> {
     archiveFileName.set("reposilite-${archiveVersion.get()}.jar")
-    mergeServiceFiles()
     minimize {
+        // PEM decryption discovers algorithms through the provider at runtime, while the higher-level APIs are statically reachable.
+        exclude(dependency("org.bouncycastle:bcprov.*"))
         exclude(dependency("org.eclipse.jetty:.*"))
         exclude(dependency("org.eclipse.jetty.http2:.*"))
         exclude(dependency("org.eclipse.jetty.websocket:.*"))
-        exclude(dependency("org.bouncycastle:.*"))
         exclude(dependency("com.fasterxml.woodstox:woodstox-core:.*"))
         exclude(dependency("commons-logging:commons-logging:.*"))
         exclude(dependency("org.jetbrains.kotlin:kotlin-reflect:.*"))
@@ -198,12 +211,25 @@ publishing {
     }
 }
 
+val versionSponsors = (JsonSlurper()
+    .parse(project(":reposilite-frontend").file("src/data/version-sponsors.json")) as List<*>)
+    .map { it as List<*> }
+
+val versionSponsorsKotlin = versionSponsors.joinToString(
+    separator = ",\n    ",
+    prefix = "listOf(\n    ",
+    postfix = "\n)"
+) { group ->
+    group.joinToString(prefix = "listOf(", postfix = ")") { sponsor -> JsonOutput.toJson(sponsor) }
+}
+
 tasks {
     register<Copy>("generateKotlin") {
         inputs.property("version", version)
+        inputs.file(project(":reposilite-frontend").file("src/data/version-sponsors.json"))
         from("$projectDir/src/template/kotlin")
         into("$projectDir/src/generated/kotlin")
-        filter(ReplaceTokens::class, "tokens" to mapOf("version" to version))
+        filter(ReplaceTokens::class, "tokens" to mapOf("version" to version, "sponsors" to versionSponsorsKotlin))
     }
     compileKotlin { dependsOn("generateKotlin") }
     sourcesJar { dependsOn("generateKotlin") }
@@ -222,7 +248,7 @@ kapt {
 }
 
 jacoco {
-    toolVersion = "0.8.14"
+    toolVersion = "0.8.16"
 }
 
 tasks.test {
@@ -237,6 +263,8 @@ tasks.named<Test>("integration") {
     // Floci (used in S3 integration tests) does not auto-rewrite virtual-host requests
     // to the container's random port, so the AWS SDK must use path-style addressing.
     systemProperty("reposilite.s3.pathStyleAccessEnabled", "true")
+    // Replace and disable the file writer to avoid creating production log files in integration tests.
+    systemProperties(mapOf("tinylog.writerFile" to "console", "tinylog.writerFile.level" to "off"))
 }
 
 tasks.jacocoTestReport {
@@ -247,7 +275,11 @@ tasks.jacocoTestReport {
         xml.outputLocation.set(file("./build/reports/jacoco/reposilite-backend-report.xml"))
     }
 
-    executionData(fileTree(project.layout.buildDirectory.get()).include("jacoco/*.exec"))
+    dependsOn(tasks.test, tasks.named<Test>("integration"))
+    executionData(
+        tasks.test.get().extensions.getByType<JacocoTaskExtension>().destinationFile,
+        tasks.named<Test>("integration").get().extensions.getByType<JacocoTaskExtension>().destinationFile
+    )
     finalizedBy("jacocoTestCoverageVerification")
 }
 

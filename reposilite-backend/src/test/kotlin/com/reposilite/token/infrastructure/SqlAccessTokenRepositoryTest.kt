@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -85,6 +85,24 @@ internal class SqlAccessTokenRepositoryTest {
             // then: the expiration survives a round-trip through the database
             assertThat(repository.findAccessTokenByName("expiring")?.expiresAt).isEqualTo(expiresAt)
             assertThat(repository.findAccessTokenById(saved.identifier)?.expiresAt).isEqualTo(expiresAt)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["sqlite --temporary", "h2 --temporary"])
+    fun `renaming a token preserves its identifier`(databaseConfiguration: String) {
+        DatabaseConnectionFactory.createConnection(workingDirectory, databaseConfiguration, 1).use {
+            val repository = SqlAccessTokenRepository(it.database, journalist, emptyArray())
+            // given: a persistent token
+            val token = repository.saveAccessToken(AccessToken(name = "original"))
+
+            // when: the token is saved under a new name
+            val renamed = repository.saveAccessToken(token.copy(name = "renamed"))
+
+            // then: the new name resolves to the same token
+            assertThat(renamed.identifier).isEqualTo(token.identifier)
+            assertThat(repository.findAccessTokenByName("original")).isNull()
+            assertThat(repository.findAccessTokenByName("renamed")).isEqualTo(renamed)
         }
     }
 

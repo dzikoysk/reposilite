@@ -1,5 +1,5 @@
 <!--
-  - Copyright (c) 2023 dzikoysk
+  - Copyright (c) 2020-2026 dzikoysk
   -
   - Licensed under the Apache License, Version 2.0 (the "License");
   - you may not use this file except in compliance with the License.
@@ -15,14 +15,13 @@
   -->
 
 <template>
-    <!-- Source: https://heroicons.dev/ -->
+  <!-- Source: https://heroicons.dev/ -->
   <svg 
     xmlns="http://www.w3.org/2000/svg" 
     fill="none" 
     viewBox="0 0 24 24" 
     stroke-width="1.5"
     stroke="currentColor" 
-    class="w-6 h-6"
   >
     <path 
       stroke-linecap="round" 

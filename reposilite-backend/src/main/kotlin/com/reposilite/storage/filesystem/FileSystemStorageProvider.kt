@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,6 +24,7 @@ import com.reposilite.shared.internalServer
 import com.reposilite.shared.notFound
 import com.reposilite.shared.stream.BoundedInputStream
 import com.reposilite.shared.stream.BoundedInputStreamLimitExceededException
+import com.reposilite.shared.stream.SizedInputStream
 import com.reposilite.shared.toErrorResult
 import com.reposilite.storage.FilesComparator
 import com.reposilite.storage.StorageProvider
@@ -35,7 +36,7 @@ import com.reposilite.storage.api.FileType.DIRECTORY
 import com.reposilite.storage.api.FileType.FILE
 import com.reposilite.storage.api.Location
 import com.reposilite.storage.api.SimpleDirectoryInfo
-import com.reposilite.storage.inputStream
+import com.reposilite.storage.openReadChannel
 import com.reposilite.storage.type
 import io.javalin.http.ContentType
 import io.javalin.http.ContentType.APPLICATION_OCTET_STREAM
@@ -47,10 +48,13 @@ import java.io.Closeable
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.channels.Channels
+import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
+import java.nio.file.attribute.PosixFilePermission
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -83,6 +87,7 @@ import kotlin.io.path.useDirectoryEntries
 abstract class FileSystemStorageProvider protected constructor(
     val journalist: Journalist,
     val rootDirectory: Path,
+    private val filePermissions: Set<PosixFilePermission>,
 ) : StorageProvider {
 
     private enum class LockMode {
@@ -187,6 +192,7 @@ abstract class FileSystemStorageProvider protected constructor(
                 val delta = temporaryFile.fileSize() - replacedSize(file)
                 canHold(delta.coerceAtLeast(0)).map {
                     file.createParentDirectories()
+                    setFilePermissions(temporaryFile)
                     updateUsage(delta) { temporaryFile.moveTo(file, overwrite = true) }
                 }
             }
@@ -194,6 +200,14 @@ abstract class FileSystemStorageProvider protected constructor(
 
     private fun updateUsage(delta: Long, mutation: () -> Unit) =
         usageTracker?.update(delta, mutation) ?: mutation()
+
+    private fun setFilePermissions(file: Path) {
+        try {
+            Files.setPosixFilePermissions(file, filePermissions)
+        } catch (_: UnsupportedOperationException) {
+            // POSIX permissions are not available on all file systems (for example, Windows).
+        }
+    }
 
     private inline fun <T> useTempFile(block: (Path) -> T): T {
         val temporaryFile = createTempFile("reposilite-", "-fs-put")
@@ -234,9 +248,16 @@ abstract class FileSystemStorageProvider protected constructor(
             .flatMap { resource ->
                 val lock = acquireFileAccessLock(location, LockMode.READ)
 
-                resource.inputStream()
+                resource.openReadChannel()
                     .onError { lock.close() }
-                    .map { LockedFilterInputStream(it, lock) }
+                    .map { channel ->
+                        val stream = LockedFilterInputStream(Channels.newInputStream(channel), lock)
+                        try {
+                            SizedInputStream(stream, channel.size())
+                        } catch (_: IOException) {
+                            stream
+                        }
+                    }
             }
 
     override fun getFileDetails(location: Location): Result<out FileDetails, ErrorResponse> =

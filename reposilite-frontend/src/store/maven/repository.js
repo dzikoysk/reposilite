@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -29,7 +29,7 @@ export default function useRepository() {
       location.host +
       basePath +
       (basePath.endsWith("/") ? "" : "/") +
-      (qualifier.path ? `${repository.value}` : "<repository>")
+      (qualifier.path ? encodeURIComponent(repository.value) : "<repository>")
 
     return { type: "repository", repoId, title, domain }
   }

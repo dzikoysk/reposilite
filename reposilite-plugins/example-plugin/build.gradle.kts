@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -19,7 +19,7 @@ import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 // group = "com.reposilite.plugin"
 
 plugins {
-    id("com.gradleup.shadow") version "9.4.2"
+    id("com.gradleup.shadow")
 }
 
 application {
@@ -34,5 +34,4 @@ dependencies {
 tasks.withType<ShadowJar> {
     archiveFileName.set("example-plugin.jar")
     destinationDirectory.set(file("$rootDir/reposilite-test/workspace/plugins"))
-    mergeServiceFiles()
 }

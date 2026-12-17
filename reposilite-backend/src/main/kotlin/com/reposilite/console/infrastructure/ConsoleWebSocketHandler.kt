@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -25,13 +25,16 @@ import com.reposilite.shared.unauthorized
 import com.reposilite.shared.unauthorizedError
 import com.reposilite.token.AccessTokenFacade
 import com.reposilite.token.AccessTokenPermission.MANAGER
+import com.reposilite.web.infrastructure.resolveClientIp
 import io.javalin.openapi.HttpMethod
 import io.javalin.openapi.OpenApi
 import io.javalin.websocket.WsConfig
 import io.javalin.websocket.WsContext
 import io.javalin.websocket.WsMessageContext
+import org.eclipse.jetty.util.HostPort
 import panda.std.Result
 import panda.std.reactive.Reference
+import java.net.InetSocketAddress
 import java.nio.channels.ClosedChannelException
 import java.util.WeakHashMap
 import java.util.function.Consumer
@@ -69,7 +72,7 @@ internal class ConsoleWebSocketHandler(
                             val subscriberId = journalist.subscribe {
                                 try {
                                     ctx.send(it.value)
-                                } catch (ignored: ClosedChannelException) {
+                                } catch (_: ClosedChannelException) {
                                     journalist.logger.debug("CLI | $identifier tried to write to closed channel")
                                 }
                             }
@@ -87,11 +90,14 @@ internal class ConsoleWebSocketHandler(
                         }
                 else ->
                     when (val message = ctx.message()) {
-                        "keep-alive" -> ctx.send("keep-alive")
-                        else -> {
-                            journalist.logger.info("CLI | ${session.identifier}> $message")
-                            consoleFacade.executeCommand(message)
-                        }
+                        "keep-alive" ->
+                            ctx.send("keep-alive")
+                        else ->
+                            consoleFacade.prepareCommand(message).peek { command ->
+                                journalist.logger.info("CLI | ${session.identifier}> ${command.redactedCommand}")
+                                command.execute()
+                            }
+
                     }
             }
         }
@@ -104,15 +110,16 @@ internal class ConsoleWebSocketHandler(
 
     private fun authenticateContext(connection: WsMessageContext): Result<String, ErrorResponse> {
         val authMessage = connection.message()
+        val clientIp = connection.clientIp()
 
         if (!authMessage.startsWith(AUTHORIZATION_PREFIX)) {
-            return unauthorizedError("Unauthorized CLI access request from ${connection.getHost()} (missing credentials)")
+            return unauthorizedError("Unauthorized CLI access request from $clientIp (missing credentials)")
         }
 
         return extractFromString(authMessage.replaceFirst(AUTHORIZATION_PREFIX, ""))
             .map { (name, secret) ->
                 Credentials(
-                    ip = connection.getHost(),
+                    ip = clientIp,
                     name = name,
                     secret = secret
                 )
@@ -120,12 +127,22 @@ internal class ConsoleWebSocketHandler(
             .flatMap { authenticationFacade.authenticateByCredentials(it) }
             .filter(
                 { accessTokenFacade.hasPermission(it.identifier, MANAGER) },
-                { unauthorized("Unauthorized CLI access request from ${connection.getHost()}") }
+                { unauthorized("Unauthorized CLI access request from $clientIp") }
             )
-            .map { "${it.name}@${connection.getHost()}" }
+            .map { "${it.name}@$clientIp" }
     }
 
-    private fun WsContext.getHost(): String =
-        header(forwardedIp.get()) ?: session.remoteSocketAddress.toString()
+    private fun WsContext.clientIp(): String {
+        val peerIp = when (val address = session.remoteSocketAddress) {
+            is InetSocketAddress -> HostPort.normalizeHost(address.address?.hostAddress ?: address.hostString)
+            else -> address.toString()
+        }
+
+        return resolveClientIp(
+            forwardedIp = forwardedIp.get(),
+            peerIp = peerIp,
+            headers = { session.upgradeRequest.getHeaders(it).orEmpty() },
+        )
+    }
 
 }

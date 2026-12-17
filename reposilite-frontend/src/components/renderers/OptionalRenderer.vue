@@ -1,13 +1,45 @@
+<!--
+  ~ Copyright (c) 2020-2026 dzikoysk
+  ~
+  ~ Licensed under the Apache License, Version 2.0 (the "License");
+  ~ you may not use this file except in compliance with the License.
+  ~ You may obtain a copy of the License at
+  ~
+  ~     http://www.apache.org/licenses/LICENSE-2.0
+  ~
+  ~ Unless required by applicable law or agreed to in writing, software
+  ~ distributed under the License is distributed on an "AS IS" BASIS,
+  ~ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  ~ See the License for the specific language governing permissions and
+  ~ limitations under the License.
+  -->
+
 <template>
   <div>
-    <div class="label">
+    <label
+      :for="`${control.id}-present`"
+      class="label"
+    >
       {{ control.label }}
-      <input type="checkbox" v-model="present" class="mx-4 mb-1" />
-    </div>
-    <div class="description">
+      <input
+        :id="`${control.id}-present`"
+        type="checkbox"
+        :checked="present"
+        class="mx-4 mb-1"
+        :aria-describedby="control.description ? `${control.id}-description` : undefined"
+        @change="toggle"
+      >
+    </label>
+    <div
+      :id="`${control.id}-description`"
+      class="description"
+    >
       {{ control.description }}
     </div>
-    <div v-if="present && control.visible" class="border-1 rounded-lg mt-1">
+    <div
+      v-if="present && control.visible"
+      class="optional-panel"
+    >
       <DispatchRenderer
         :visible="control.visible"
         :enabled="control.enabled"
@@ -23,10 +55,9 @@
 
 <script>
 import {DispatchRenderer, rendererProps, useJsonFormsControlWithDetail} from '@jsonforms/vue'
-import {useVanillaControl} from '@dzikoysk/vue-vanilla'
-import {ref} from 'vue'
-import {and, rankWith, schemaTypeIs, uiTypeIs} from '@jsonforms/core'
-import {findUISchema} from '@jsonforms/core/src/reducers'
+import {useVanillaControl} from '@jsonforms/vue-vanilla'
+import {computed} from 'vue'
+import {and, findUISchema, rankWith, schemaTypeIs, uiTypeIs} from '@jsonforms/core'
 
 export const tester = rankWith(2, and(uiTypeIs('Control'), schemaTypeIs('object'), schemaTypeIs('null')))
 
@@ -36,10 +67,17 @@ export default {
   props: rendererProps(),
   setup(props) {
     const control = useVanillaControl(useJsonFormsControlWithDetail(props))
-    const present = ref(control.control.data !== undefined)
+    const present = computed(() => control.control.value.data != null)
+    const toggle = event =>
+      control.handleChange(
+        control.control.value.path,
+        event.target.checked ? {} : null
+      )
+
     return {
       ...control,
-      present
+      present,
+      toggle
     }
   },
   computed: {
@@ -68,5 +106,7 @@ export default {
 </script>
 
 <style scoped>
-
+.optional-panel {
+  @apply mt-1 rounded-lg bg-gray-100 dark:bg-gray-800 px-4 py-3;
+}
 </style>

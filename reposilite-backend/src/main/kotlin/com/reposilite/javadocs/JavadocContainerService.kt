@@ -1,8 +1,25 @@
+/*
+ * Copyright (c) 2020-2026 dzikoysk
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.reposilite.javadocs
 
 import com.reposilite.maven.MavenFacade
 import com.reposilite.maven.Repository
 import com.reposilite.maven.api.LookupRequest
+import com.reposilite.maven.api.Metadata
 import com.reposilite.shared.ErrorResponse
 import com.reposilite.shared.badRequest
 import com.reposilite.shared.badRequestError
@@ -47,7 +64,7 @@ internal class JavadocContainerService(
     private val mavenFacade: MavenFacade,
     private val javadocFolder: Path,
     private val suffixes: Reference<List<String>>,
-    private val maxEntryBytes: Long = 2L * 1024 * 1024,
+    private val maxEntryBytes: Long = System.getProperty("reposilite.javadocs.max-entry-bytes", "10485760").toLong(),
     private val maxTotalBytes: Long = 50L * 1024 * 1024,
     private val maxEntries: Int = 50_000,
 ) {
@@ -77,22 +94,46 @@ internal class JavadocContainerService(
         }
 
         val name = elements[elements.size - 2]
-        var version = elements[elements.size - 1]
-
-        if (version.contains("-SNAPSHOT")) {
-            val metadataResult = mavenFacade.findMetadata(repository, rootGav)
-            val snapshot = if (metadataResult.isOk) metadataResult.get().versioning?.snapshot else null
-
-            if (snapshot?.timestamp != null && snapshot.buildNumber != null) {
-                version = "${version.replace("-SNAPSHOT", "")}-${snapshot.timestamp}-${snapshot.buildNumber}"
+        val version = elements[elements.size - 1]
+        val metadata =
+            when {
+                version.contains("-SNAPSHOT") -> mavenFacade.findMetadata(repository, rootGav).orNull()
+                else -> null
             }
+        val candidates = suffixes.get().mapNotNull { suffix ->
+            rootGav.resolveChild("${name}-${resolveSnapshotVersion(version, suffix, metadata)}${suffix}").orNull()
         }
-
-        val candidates = suffixes.get().map { rootGav.resolve("${name}-${version}${it}") }
 
         return candidates
             .firstOrNull { mavenFacade.findDetails(LookupRequest(accessToken = accessToken, repository = repository.name, gav = it)).isOk }
             ?: candidates.firstOrNull()
+    }
+
+    // GH-1905: a SNAPSHOT's Javadoc classifier may carry a different build number than the main jar,
+    // so resolve the classifier's own <snapshotVersion> value and fall back to the global <snapshot> build.
+    private fun resolveSnapshotVersion(version: String, suffix: String, metadata: Metadata?): String {
+        val versioning =
+            metadata
+                ?.versioning
+                ?.takeIf { version.contains("-SNAPSHOT") }
+                ?: return version
+
+        val extension = suffix.substringAfterLast('.')
+        val classifier = suffix.removeSuffix(".$extension").removePrefix("-")
+
+        val classifierVersion =
+            versioning
+                .snapshotVersions
+                ?.firstOrNull { it.classifier == classifier && it.extension == extension }
+                ?.value
+
+        val snapshot = versioning.snapshot
+
+        return when {
+            classifierVersion != null -> classifierVersion
+            snapshot?.timestamp != null && snapshot.buildNumber != null -> "${version.replace("-SNAPSHOT", "")}-${snapshot.timestamp}-${snapshot.buildNumber}"
+            else -> version
+        }
     }
 
     private fun loadJavadocJarContainer(accessToken: AccessTokenIdentifier?, repository: Repository, gav: Location): Result<JavadocContainer, ErrorResponse> {
@@ -127,23 +168,20 @@ internal class JavadocContainerService(
                         .getAvailableFiles(request, directoryInfo)
                         .filter { it.type == FileType.DIRECTORY }
 
-                val dirsWithJavadoc = versionDirs.filter { versionDir ->
-                    val versionGav = request.gav.resolve(versionDir.name)
-                    val versionRequest = request.copy(gav = versionGav)
-
-                    val versionDetails = mavenFacade.findDetails(versionRequest).orNull()
-                    val versionFiles = (versionDetails as? DirectoryInfo)?.files ?: return@filter false
-
-                    versionFiles.any { file -> suffixes.get().any { file.name.endsWith(it) } }
+                versionDirs.filter { versionDir ->
+                    request.gav.resolveChild(versionDir.name)
+                        .flatMap { gav -> mavenFacade.findDetails(request.copy(gav = gav)) }
+                        .matches { details ->
+                            details is DirectoryInfo && details.files.any { isJavadocJar(it.name) }
+                        }
                 }
-                dirsWithJavadoc
             }
 
     internal fun createContainer(javadocFolder: Path, repository: Repository, jarLocation: Location): JavadocContainer {
         val javadocContainerPath =
             javadocFolder
                 .resolve(repository.name)
-                .resolve(jarLocation.locationBeforeLast("/").toString())
+                .resolve(jarLocation.locationBeforeLast("/").toPath())
                 .resolve(".cache")
 
         return JavadocContainer(

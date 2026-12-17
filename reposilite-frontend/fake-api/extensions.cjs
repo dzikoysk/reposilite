@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -34,9 +34,6 @@ const authorized = (req, success, failure) => {
 const invalidCredentials = (res) =>
   res.status(401).send({message:'Invalid credentials'})
 
-const sendMessage = (connection, message) =>
-  connection.send(`${new Date().toDateString()} ${message}`)
-
 const createFileDetails = (name, contentType, contentLength) =>
   ({ type: 'FILE', name, contentType, contentLength })
 
@@ -62,7 +59,6 @@ module.exports = {
   basicAuth,
   authorized,
   invalidCredentials,
-  sendMessage,
   createFileDetails,
   createDirectoryDetails,
   generateDayWiseTimeSeries

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -67,6 +67,9 @@ internal class KeygenCommand(private val accessTokenFacade: AccessTokenFacade) :
         "m - marks token as management token and grants access to all features and paths by default (access_token:manager)"
     ])
     private lateinit var permissions: String
+
+    override val sensitiveInput: Boolean
+        get() = secret != null
 
     override fun execute(context: CommandContext) {
         val mappedPermissions = mapPermissions(context, permissions) ?: return
@@ -188,6 +191,9 @@ internal class RegenerateCommand(private val accessTokenFacade: AccessTokenFacad
 
     @Option(names = ["--silent"], description = ["Do not print regenerated token secret"], required = false)
     var silent: Boolean = false
+
+    override val sensitiveInput: Boolean
+        get() = secret != null
 
     override fun execute(context: CommandContext) {
         accessTokenFacade.getAccessToken(name)

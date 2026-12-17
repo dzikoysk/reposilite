@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,19 +21,51 @@ import java.time.LocalDateTime
 
 data class InstanceStatusResponse(
     val version: String,
-    val latestVersion: String,
+    val latestVersion: String?,
     val uptime: Long,
     val usedMemory: Double,
     val maxMemory: Int,
     val usedThreads: Int,
-    val maxThreads: Int,
-    val failuresCount: Int
+    val failuresCount: Int,
+    val resourcePools: ResourcePools
+)
+
+data class ResourcePools(
+    val web: ThreadPoolStatus?,
+    val io: ThreadPoolStatus?,
+    val database: ConnectionPoolStatus?
+)
+
+data class ThreadPoolStatus(
+    val active: Int,
+    val capacity: Int,
+    val queued: Int,
+    val reserved: Int
+)
+
+data class ConnectionPoolStatus(
+    val active: Int,
+    val capacity: Int,
+    val waiting: Int
+)
+
+data class RecordedFailure(
+    val path: String,
+    val type: String,
+    val message: String,
+    val trace: String,
+    val occurrences: Int
+)
+
+data class FailuresResponse(
+    val failures: List<RecordedFailure>
 )
 
 data class StatusSnapshot(
     val at: Long = LocalDateTime.now().toUTCMillis(),
     val memory: Int,
-    val threads: Int
+    val threads: Int,
+    val resourcePools: ResourcePools? = null
 )
 
 data class HealthResponse(

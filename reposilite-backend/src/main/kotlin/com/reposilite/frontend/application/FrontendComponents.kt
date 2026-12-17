@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -22,13 +22,15 @@ import panda.std.reactive.Reference
 
 class FrontendComponents(
     private val basePath: Reference<String>,
-    private val frontendSettings: Reference<FrontendSettings>
+    private val frontendSettings: Reference<FrontendSettings>,
+    private val forwardedPrefixHeader: Reference<String>
 ) : PluginComponents {
 
     fun frontendFacade(): FrontendFacade =
         FrontendFacade(
             basePath = basePath,
-            frontendSettings = frontendSettings
+            frontendSettings = frontendSettings,
+            forwardedPrefixHeader = forwardedPrefixHeader
         )
 
 }

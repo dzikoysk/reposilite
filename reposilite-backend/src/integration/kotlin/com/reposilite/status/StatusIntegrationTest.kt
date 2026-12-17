@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -23,8 +23,11 @@ import com.reposilite.ExperimentalRemoteSpecificationJunitExtension
 import com.reposilite.RecommendedLocalSpecificationJunitExtension
 import com.reposilite.RecommendedRemoteSpecificationJunitExtension
 import com.reposilite.VERSION
+import com.reposilite.configuration.local.LocalConfiguration
+import com.reposilite.status.api.FailuresResponse
 import com.reposilite.status.api.HealthResponse
 import com.reposilite.status.api.InstanceStatusResponse
+import com.reposilite.status.api.RecordedFailure
 import com.reposilite.status.api.StatusSnapshot
 import com.reposilite.status.specification.StatusIntegrationSpecification
 import com.reposilite.token.AccessTokenPermission.MANAGER
@@ -34,6 +37,7 @@ import kong.unirest.core.Unirest.get
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import panda.std.reactive.ReferenceUtils
 
 @ExtendWith(ExperimentalRemoteSpecificationJunitExtension::class)
 internal class ExperimentalRemoteStatusIntegrationTest : StatusIntegrationTest()
@@ -68,6 +72,13 @@ internal abstract class StatusIntegrationTest : StatusIntegrationSpecification()
         // then: service should respond with valid instance dto
         assertThat(response.status).isEqualTo(OK.code)
         assertThat(response.body.version).isEqualTo(VERSION)
+
+        val pools = response.body.resourcePools
+        val web = requireNotNull(pools.web)
+        assertThat(web.capacity + web.reserved).isEqualTo(reposilite.localConfiguration.webThreadPool.get())
+        assertThat(pools.io?.capacity).isEqualTo(reposilite.localConfiguration.ioThreadPool.get())
+        assertThat(pools.database?.capacity).isEqualTo(reposilite.databaseConnection.databaseSource.maximumPoolSize)
+        assertThat(response.body.usedThreads).isPositive()
     }
 
     @Test
@@ -78,7 +89,8 @@ internal abstract class StatusIntegrationTest : StatusIntegrationSpecification()
         // then: service rejects request
         assertThat(unauthorizedResponse.status).isEqualTo(UNAUTHORIZED.code)
 
-        // given: a valid credentials
+        // given: a snapshot taken after startup and valid credentials
+        useFacade<StatusFacade>().recordStatusSnapshot()
         val (name, secret) = useAuth("name", "secret", listOf(MANAGER))
 
         // when: service is requested with valid credentials
@@ -86,9 +98,51 @@ internal abstract class StatusIntegrationTest : StatusIntegrationSpecification()
             .basicAuth(name, secret)
             .asJacksonObject(Array<StatusSnapshot>::class)
 
-        // then: service should respond with valid instance dto
+        // then: the latest snapshot contains the sampled pools
         assertThat(response.status).isEqualTo(OK.code)
-        assertThat(response.body.getOrNull(0)).isNotNull
+        val pools = requireNotNull(response.body.last().resourcePools)
+        val web = requireNotNull(pools.web)
+        assertThat(web.capacity + web.reserved).isEqualTo(reposilite.localConfiguration.webThreadPool.get())
+        assertThat(pools.io?.capacity).isEqualTo(reposilite.localConfiguration.ioThreadPool.get())
+        assertThat(pools.database?.capacity).isEqualTo(reposilite.databaseConnection.databaseSource.maximumPoolSize)
+    }
+
+    @Test
+    fun `should respond with failures list`() {
+        // when: failures service is requested without valid credentials
+        val unauthorizedResponse = get("$base/api/status/failures").asString()
+
+        // then: service rejects request
+        assertThat(unauthorizedResponse.status).isEqualTo(UNAUTHORIZED.code)
+
+        // given: a recorded failure and valid credentials
+        useFailure("GET /broken", "Broken route")
+        val (name, secret) = useAuth("name", "secret", listOf(MANAGER))
+
+        // when: service is requested with valid credentials
+        val response = get("$base/api/status/failures")
+            .basicAuth(name, secret)
+            .asObject(FailuresResponse::class.java)
+
+        // then: service should respond with a list of failures
+        assertThat(response.status).isEqualTo(OK.code)
+        assertThat(response.body).isEqualTo(
+            FailuresResponse(
+                listOf(
+                    RecordedFailure(
+                        path = "GET /broken",
+                        type = "IllegalStateException",
+                        message = "Broken route",
+                        trace = listOf(
+                            "failure GET /broken",
+                            "  by IllegalStateException: Broken route",
+                            "  at StatusIntegrationSpecification.failure(StatusIntegrationSpecification.kt:1)"
+                        ).joinToString(System.lineSeparator()),
+                        occurrences = 1
+                    )
+                )
+            )
+        )
     }
 
     @Test
@@ -99,6 +153,22 @@ internal abstract class StatusIntegrationTest : StatusIntegrationSpecification()
         // then: it responds with 200 and a healthy status
         assertThat(response.status).isEqualTo(OK.code)
         assertThat(response.body.status).isEqualTo("UP")
+    }
+
+    @Test
+    fun `should update pool usage after restart`() {
+        // given: a stopped HTTP server
+        reposilite.webServer.stop()
+        val statusFacade = useFacade<StatusFacade>()
+        assertThat(statusFacade.fetchInstanceStatus().resourcePools.web).isNull()
+
+        // when: the HTTP server starts with a different thread limit
+        ReferenceUtils.setValue(useFacade<LocalConfiguration>().webThreadPool, 8)
+        reposilite.webServer.start(reposilite)
+
+        // then: usage describes the replacement pool
+        val web = requireNotNull(statusFacade.fetchInstanceStatus().resourcePools.web)
+        assertThat(web.capacity + web.reserved).isEqualTo(8)
     }
 
 }

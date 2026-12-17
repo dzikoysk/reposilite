@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,6 +18,7 @@ package com.reposilite.frontend
 import com.reposilite.frontend.BasePathFormatter.formatAsViteBasePath
 import com.reposilite.frontend.application.FrontendSettings
 import com.reposilite.plugin.api.Facade
+import io.javalin.http.HttpStatus.NOT_FOUND
 import panda.std.reactive.Reference
 import panda.std.reactive.computed
 import java.net.URLEncoder
@@ -25,7 +26,8 @@ import java.nio.charset.StandardCharsets
 
 class FrontendFacade internal constructor(
     basePath: Reference<String>,
-    private val frontendSettings: Reference<FrontendSettings>
+    private val frontendSettings: Reference<FrontendSettings>,
+    val forwardedPrefixHeader: Reference<String>
 ) : Facade {
 
     private val resources = HashMap<String, ResourceSupplier>(0)
@@ -80,7 +82,16 @@ class FrontendFacade internal constructor(
             })
         }
 
-    fun createNotFoundPage(originUri: String, details: String): String =
-        NotFoundTemplate.createNotFoundPage(formattedBasePath.get(), originUri, details)
+    fun createNotFoundPage(originUri: String, details: String, forwardedPrefix: String?): String =
+        createErrorPage(NOT_FOUND.code, originUri, details, forwardedPrefix)
+
+    fun createErrorPage(status: Int, originUri: String, details: String, forwardedPrefix: String?): String =
+        ErrorPageTemplate.createErrorPage(status, resolveBasePath(forwardedPrefix), originUri, details)
+
+    fun resolveBasePath(forwardedPrefix: String?): String =
+        when {
+            forwardedPrefixHeader.get().isNotBlank() && forwardedPrefix.isNullOrBlank() -> "/"
+            else -> formattedBasePath.get()
+        }
 
 }

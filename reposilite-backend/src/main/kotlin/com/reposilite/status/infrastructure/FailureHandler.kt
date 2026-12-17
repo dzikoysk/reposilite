@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,8 +21,10 @@ import io.javalin.http.ExceptionHandler
 
 internal class FailureHandler(private val failureFacade: FailureFacade) : ExceptionHandler<Exception> {
 
-    override fun handle(exception: Exception, context: Context) {
-        failureFacade.throwException(context.req().requestURI, exception)
-    }
+    override fun handle(exception: Exception, context: Context) =
+        failureFacade.throwException(
+            runCatching { context.req().requestURI }.getOrDefault("<unavailable request>"),
+            exception
+        )
 
 }

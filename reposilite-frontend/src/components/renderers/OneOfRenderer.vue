@@ -1,21 +1,47 @@
+<!--
+  ~ Copyright (c) 2020-2026 dzikoysk
+  ~
+  ~ Licensed under the Apache License, Version 2.0 (the "License");
+  ~ you may not use this file except in compliance with the License.
+  ~ You may obtain a copy of the License at
+  ~
+  ~     http://www.apache.org/licenses/LICENSE-2.0
+  ~
+  ~ Unless required by applicable law or agreed to in writing, software
+  ~ distributed under the License is distributed on an "AS IS" BASIS,
+  ~ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  ~ See the License for the specific language governing permissions and
+  ~ limitations under the License.
+  -->
+
 <template>
   <div v-if="control.visible" class="one-of-container">
-    <Tabs v-model="tabIndex">
-      <Tab 
+    <div class="tabs one-of-tabs" role="tablist" :aria-label="control.label">
+      <button
         v-for="(oneOfRenderInfo, oneOfIndex) in oneOfRenderInfos"
+        :id="`${control.id}-option-tab-${oneOfIndex}`"
         :key="`${control.path}-${oneOfIndex}`"
-        :val="oneOfIndex"
-        :label="oneOfRenderInfo.label"
-        :indicator="true"
-        @click="tabChanged" 
-      />
-    </Tabs>
+        type="button"
+        role="tab"
+        class="item"
+        :class="{ 'active': selectedIndex === oneOfIndex }"
+        :aria-selected="selectedIndex === oneOfIndex"
+        :aria-controls="`${control.id}-option-panel-${oneOfIndex}`"
+        @click="tabIndex = oneOfIndex; tabChanged()"
+      >
+        <span class="tab block">{{ oneOfRenderInfo.label }}</span>
+      </button>
+    </div>
     <TabPanels v-model="selectedIndex">
       <TabPanel 
         v-for="(oneOfRenderInfo, oneOfIndex) in oneOfRenderInfos"
+        :id="`${control.id}-option-panel-${oneOfIndex}`"
         :key="`${control.path}-${oneOfIndex}`"
         :val="oneOfIndex"
         :name="`${control.path}-${oneOfIndex}`"
+        class="one-of-panel"
+        role="tabpanel"
+        :aria-labelledby="`${control.id}-option-tab-${oneOfIndex}`"
       >
         <DispatchRenderer
           v-if="selectedIndex === oneOfIndex"
@@ -28,14 +54,24 @@
       </TabPanel>
     </TabPanels>
   </div>
-  <DialogWrapper :open="dialog">
-    <p>
+  <DialogWrapper
+    :open="dialog"
+    :aria-labelledby="`${control.id}-confirmation-title`"
+  >
+    <p :id="`${control.id}-confirmation-title`">
       Your data will be cleared if you navigate away from this tab. 
       Do you want to proceed?
     </p>
     <div class="dialog-actions">
-      <button @click="cancel"> No </button>
-      <button ref="confirm" @click="confirm"> Yes </button>
+      <button
+        type="button"
+        @click="cancel"
+      > No </button>
+      <button
+        ref="confirm"
+        type="button"
+        @click="confirm"
+      > Yes </button>
     </div>
   </DialogWrapper>
 </template>
@@ -50,8 +86,8 @@ import {
   rankWith,
 } from '@jsonforms/core'
 import {DispatchRenderer, rendererProps, useJsonFormsOneOfControl} from '@jsonforms/vue'
-import {useVanillaControl} from '@dzikoysk/vue-vanilla'
-import {Tabs, Tab, TabPanels, TabPanel} from 'vue3-tabs'
+import {useVanillaControl} from '@jsonforms/vue-vanilla'
+import {TabPanels, TabPanel} from 'vue3-tabs'
 import isEmpty from 'lodash/isEmpty'
 import DialogWrapper from '../util/DialogWrapper.vue'
 
@@ -79,15 +115,13 @@ export default {
   components: {
     DialogWrapper,
     DispatchRenderer,
-    Tabs,
-    Tab,
     TabPanels,
     TabPanel
   },
   props: rendererProps(),
   setup(props) {
     const input = useJsonFormsOneOfControl(props)
-    const selectedIndex = ref(input?.control?.value?.data?.type == 's3' ? 1 : (input.control.indexOfFittingSchema || 0)) // well...
+    const selectedIndex = ref(input.control.value.indexOfFittingSchema ?? 0)
     const tabIndex = ref(selectedIndex.value)
     const newSelectedIndex = ref(0)
     const dialog = ref(false)
@@ -149,7 +183,7 @@ export default {
     openNewTab() {
       this.handleChange(
           this.path,
-          createDefaultValue(this.control.schema.oneOf[this.newSelectedIndex])
+          createDefaultValue(this.control.schema.oneOf[this.newSelectedIndex], this.control.rootSchema)
       )
       this.tabIndex = this.newSelectedIndex
       this.selectedIndex = this.newSelectedIndex
@@ -166,14 +200,14 @@ export default {
 }
 dialog {
   @apply text-gray-600 dark:text-gray-300;
-  @apply bg-gray-100 dark:bg-black;
+  @apply bg-white dark:bg-gray-900;
   @apply border-gray-200 dark:border-gray-700;
   @apply rounded border-2;
 }
 dialog::backdrop {
   background-color: rgba(0, 0, 0, 0.5);
 }
-button {
+.dialog-actions button {
   @apply bg-blue-700 mx-2 rounded text-sm h-9 px-4 text-white;
 }
 .tabs {

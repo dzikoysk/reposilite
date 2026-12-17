@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -31,15 +31,14 @@ internal class StatusCommand(private val statusFacade: StatusFacade) : Reposilit
             context.append("  Active: ${context.effect { GREEN_BOLD }}${statusFacade.isAlive()}${context.effect { RESET }}")
             context.append("  Uptime: ${TimeUtils.getPrettyUptime(statusFacade.getUptime())}")
             context.append("  Memory usage of process: ${TimeUtils.format(usedMemory)}M")
-            context.append("  Active threads in group: $usedThreads")
+            context.append("  Live JVM threads: $usedThreads")
             context.append("  Recorded failures: $failuresCount")
         }
 
         statusFacade.getLatestVersion()
-            .fold(
-                { "${if (VERSION == it) context.effect { GREEN } else context.effect { RED_UNDERLINED }}$it${context.effect { RESET }}" },
-                { "${context.effect { RED_UNDERLINED }}$it${context.effect { RESET }}" }
-            )
+            .let { latestVersion ->
+                "${if (VERSION == latestVersion) context.effect { GREEN } else context.effect { RED_UNDERLINED }}${latestVersion ?: "UNAVAILABLE"}${context.effect { RESET }}"
+            }
             .let { coloredStatus -> context.append("  Latest version of Reposilite: $coloredStatus") }
     }
 

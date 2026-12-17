@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -59,12 +59,23 @@ class Extensions(private val journalist: Journalist) : Journalist {
         val listeners = events.computeIfAbsent(eventClass) { mutableListOf() }
         @Suppress("UNCHECKED_CAST")
         listeners.add(listener as EventListener<Event>)
-        listeners.sortedBy { it.priority() }
+        listeners.sortBy { it.priority() }
     }
 
     fun <E : Event> emitEvent(event: E): E {
         events[event.javaClass]?.forEach { it.onCall(event) }
         return event
+    }
+
+    internal fun emitEventSafely(event: Event) {
+        events[event.javaClass]?.forEach { listener ->
+            try {
+                listener.onCall(event)
+            } catch (exception: Exception) {
+                logger.error("Listener failed to handle ${event.javaClass.simpleName}")
+                logger.exception(exception)
+            }
+        }
     }
 
     inline fun <reified F : Facade> facade(): F =

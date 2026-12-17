@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,7 +17,17 @@
 package com.reposilite.status.specification
 
 import com.reposilite.ReposiliteSpecification
+import com.reposilite.status.FailureFacade
 
 internal abstract class StatusIntegrationSpecification : ReposiliteSpecification() {
 
+    protected fun useFailure(path: String, message: String) =
+        useFacade<FailureFacade>().throwException(
+            path,
+            IllegalStateException(message).apply {
+                stackTrace = arrayOf(
+                    StackTraceElement("StatusIntegrationSpecification", "failure", "StatusIntegrationSpecification.kt", 1)
+                )
+            }
+        )
 }

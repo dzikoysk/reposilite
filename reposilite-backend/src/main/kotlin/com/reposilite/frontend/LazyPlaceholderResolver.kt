@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -33,9 +33,7 @@ internal class LazyPlaceholderResolver(private val placeholders: Map<String, Str
     }
 
     private val theLongestPlaceholderInBytes = placeholders.keys
-        .maxOfOrNull { it }
-        ?.toByteArray(Charsets.UTF_8)
-        ?.size
+        .maxOfOrNull { it.toByteArray(UTF_8).size }
         ?: 0
 
     fun createProcessedResource(input: InputStream): ResourceSupplier {
@@ -107,7 +105,7 @@ internal class LazyPlaceholderResolver(private val placeholders: Map<String, Str
                         return buffer
                     }
 
-                    val contentWithMissingPlaceholder = buffer + missingBuffer
+                    val contentWithMissingPlaceholder = buffer + missingBuffer.copyOf(missingLength)
                     return loadSlicedPlaceholders(input, contentWithMissingPlaceholder)
                 }
             }

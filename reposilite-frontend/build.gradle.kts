@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 dzikoysk
+ * Copyright (c) 2020-2026 dzikoysk
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,7 +21,7 @@ plugins {
 }
 
 node {
-    version.set("24.15.0")
+    version.set("26.14.0")
     download.set(true)
 }
 
@@ -43,6 +43,7 @@ val buildTask = tasks.register<NpmTask>("buildFrontend") {
 //    dependsOn(tasks.npmInstall, lintTask)
     dependsOn(tasks.npmInstall)
     inputs.dir(project.fileTree("src"))
+    inputs.dir("public")
     inputs.dir("node_modules")
     inputs.files("vite.config.js", "windi.config.js", "index.html")
     outputs.dir("${project.layout.buildDirectory.get()}/frontend")
