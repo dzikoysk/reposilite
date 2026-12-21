@@ -139,6 +139,22 @@ internal abstract class NpmIntegrationTest : ReposiliteSpecification() {
     }
 
     @Test
+    fun `should keep the same package version separate across repositories and scopes`() {
+        // given: a private release
+        val address = "$base/npm/@team%2fexample"
+        val release = publication("@team/example", "1.0.0", "latest")
+        assertThat(publish("$base/private-npm/@team%2fexample", release)).isEqualTo(201)
+
+        // when: another scope publishes a package with the same name
+        assertThat(publish("$base/npm/@other%2fexample", publication("@other/example", "1.0.0", "latest"))).isEqualTo(201)
+
+        // then: neither release occupies the public package name
+        assertThat(head(address).asEmpty().status).isEqualTo(404)
+        assertThat(get(address).asEmpty().status).isEqualTo(404)
+        assertThat(publish(address, release)).isEqualTo(201)
+    }
+
+    @Test
     fun `should distinguish prereleases and tags that differ only in case`() {
         // given: two prereleases with different tarballs
         val address = "$base/npm/example"
