@@ -22,12 +22,48 @@ import com.reposilite.console.CommandStatus.SUCCEEDED
 import com.reposilite.journalist.backend.InMemoryLogger
 import com.reposilite.token.AccessTokenPermission.MANAGER
 import com.reposilite.token.RoutePermission.READ
+import com.reposilite.token.api.AccessTokenDetails
 import com.reposilite.token.specification.AccessTokenSpecification
+import com.reposilite.user.UserId
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import panda.std.ResultAssertions.assertError
+import panda.std.ResultAssertions.assertOk
+import java.time.Instant
+import java.util.UUID
 import kotlin.io.path.exists
 
 internal class ExportAndImportTest : AccessTokenSpecification() {
+
+    @Test
+    fun `should keep ownership out of token exports`() {
+        // given: a token with an owner
+        val owner = UserId(UUID.randomUUID())
+        val token = AccessToken(name = "ci", owner = owner)
+        val details = AccessTokenDetails(token, emptySet(), emptySet())
+
+        // when: the token is exported
+        val file = ExportService().exportToFile(listOf(details), workingDirectory.resolve("tokens.json"))
+
+        // then: the token cannot be restored as a standalone credential
+        assertThat(assertOk(accessTokenFacade.importFromFile(file))).isEmpty()
+        assertThat(assertError(accessTokenFacade.importToken(details)).status).isEqualTo(400)
+        assertThat(accessTokenFacade.getAccessToken(token.name)).isNull()
+        assertThat(token.toDto()).isEqualTo(token.copy(owner = null).toDto())
+    }
+
+    @Test
+    fun `should preserve expiry when importing a standalone token`() {
+        // given: an exported token with a limited lifetime
+        val token = AccessToken(name = "ci", expiresAt = Instant.parse("2099-01-01T00:00:00Z"))
+        val details = AccessTokenDetails(token, emptySet(), emptySet())
+
+        // when: the token is imported
+        val imported = assertOk(accessTokenFacade.importToken(details))
+
+        // then: it retains its original expiration
+        assertThat(imported.expiresAt).isEqualTo(token.expiresAt)
+    }
 
     @Test
     fun `should export and import tokens`() {

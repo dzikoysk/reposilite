@@ -23,6 +23,7 @@ import com.reposilite.token.AccessToken
 import com.reposilite.token.AccessTokenPermission.MANAGER
 import com.reposilite.token.Route
 import com.reposilite.token.RoutePermission.READ
+import com.reposilite.user.UserId
 import org.assertj.core.api.Assertions.assertThat
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.jdbc.Database
@@ -33,6 +34,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import panda.std.ResultAssertions.assertError
+import panda.std.ResultAssertions.assertOk
 import java.nio.file.Path
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -47,13 +50,31 @@ internal class SqlAccessTokenRepositoryTest {
 
     @ParameterizedTest
     @ValueSource(strings = ["sqlite --temporary", "h2 --temporary"])
+    fun `should reject owned tokens without storing them as standalone tokens`(databaseConfiguration: String) {
+        DatabaseConnectionFactory.createConnection(workingDirectory, databaseConfiguration, 1).use {
+            val repository = SqlAccessTokenRepository(it.database, journalist, emptyArray())
+
+            // given: a token with an owner
+            val token = AccessToken(name = "owned", owner = UserId(UUID.randomUUID()))
+
+            // when: the SQL repository tries to save it
+            val result = repository.saveToken(token)
+
+            // then: no standalone token is stored
+            assertThat(assertError(result).status).isEqualTo(400)
+            assertThat(repository.findAccessTokenByName(token.name)).isNull()
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["sqlite --temporary", "h2 --temporary"])
     fun `deleting an access token removes its permissions and routes on all targets`(databaseConfiguration: String) {
         val connection = DatabaseConnectionFactory.createConnection(workingDirectory, databaseConfiguration, 1)
 
         connection.use {
             val repository = SqlAccessTokenRepository(it.database, journalist, emptyArray())
 
-            val token = repository.saveAccessToken(AccessToken(name = "test", encryptedSecret = "secret"))
+            val token = assertOk(repository.saveToken(AccessToken(name = "test", encryptedSecret = "secret")))
             repository.addPermission(token.identifier, MANAGER)
             repository.addRoute(token.identifier, Route("/private", READ))
 
@@ -80,7 +101,7 @@ internal class SqlAccessTokenRepositoryTest {
             val expiresAt = Instant.now().plusSeconds(3600).truncatedTo(ChronoUnit.SECONDS)
 
             // when: a persistent token with an expiration is saved
-            val saved = repository.saveAccessToken(AccessToken(name = "expiring", encryptedSecret = "secret", expiresAt = expiresAt))
+            val saved = assertOk(repository.saveToken(AccessToken(name = "expiring", encryptedSecret = "secret", expiresAt = expiresAt)))
 
             // then: the expiration survives a round-trip through the database
             assertThat(repository.findAccessTokenByName("expiring")?.expiresAt).isEqualTo(expiresAt)
@@ -94,15 +115,34 @@ internal class SqlAccessTokenRepositoryTest {
         DatabaseConnectionFactory.createConnection(workingDirectory, databaseConfiguration, 1).use {
             val repository = SqlAccessTokenRepository(it.database, journalist, emptyArray())
             // given: a persistent token
-            val token = repository.saveAccessToken(AccessToken(name = "original"))
+            val token = assertOk(repository.saveToken(AccessToken(name = "original")))
 
             // when: the token is saved under a new name
-            val renamed = repository.saveAccessToken(token.copy(name = "renamed"))
+            val renamed = assertOk(repository.saveToken(token.copy(name = "renamed")))
 
             // then: the new name resolves to the same token
             assertThat(renamed.identifier).isEqualTo(token.identifier)
             assertThat(repository.findAccessTokenByName("original")).isNull()
             assertThat(repository.findAccessTokenByName("renamed")).isEqualTo(renamed)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["sqlite --temporary", "h2 --temporary"])
+    fun `should report a missing token when saving a stale update`(databaseConfiguration: String) {
+        DatabaseConnectionFactory.createConnection(workingDirectory, databaseConfiguration, 1).use {
+            val repository = SqlAccessTokenRepository(it.database, journalist, emptyArray())
+
+            // given: a deleted persistent token
+            val token = assertOk(repository.saveToken(AccessToken(name = "removed")))
+            repository.deleteAccessToken(token.identifier)
+
+            // when: a stale copy is saved
+            val result = repository.saveToken(token)
+
+            // then: the token remains deleted
+            assertThat(assertError(result).status).isEqualTo(404)
+            assertThat(repository.findAccessTokenById(token.identifier)).isNull()
         }
     }
 
@@ -113,7 +153,7 @@ internal class SqlAccessTokenRepositoryTest {
         val database = Database.connect("jdbc:sqlite:$databaseFile", driver = "org.sqlite.JDBC")
 
         val repository = SqlAccessTokenRepository(database, journalist, emptyArray())
-        val token = repository.saveAccessToken(AccessToken(name = "valid", encryptedSecret = "secret"))
+        val token = assertOk(repository.saveToken(AccessToken(name = "valid", encryptedSecret = "secret")))
         repository.addPermission(token.identifier, MANAGER)
         repository.addRoute(token.identifier, Route("/valid", READ))
 

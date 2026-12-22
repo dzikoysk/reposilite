@@ -41,6 +41,7 @@ import kong.unirest.modules.jackson.JacksonObjectMapper
 import kotlin.reflect.KClass
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.io.TempDir
+import panda.std.ResultAssertions.assertOk
 
 internal typealias Repository = String
 
@@ -70,7 +71,7 @@ internal abstract class ReposiliteSpecification : ReposiliteRunner() {
 
     fun useAuth(name: String, secret: String, permissions: List<AccessTokenPermission> = emptyList(), routes: Map<String, RoutePermission> = emptyMap()): Pair<String, String> {
         val accessTokenFacade = useFacade<AccessTokenFacade>()
-        val accessToken = accessTokenFacade.createAccessToken(CreateAccessTokenRequest(PERSISTENT, name, secret = secret)).accessToken
+        val accessToken = assertOk(accessTokenFacade.saveToken(CreateAccessTokenRequest(PERSISTENT, name, secret = secret))).accessToken
 
         permissions.forEach {
             accessTokenFacade.addPermission(accessToken.identifier, it)

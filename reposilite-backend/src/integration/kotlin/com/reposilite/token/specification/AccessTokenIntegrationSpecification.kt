@@ -24,6 +24,7 @@ import com.reposilite.token.AccessTokenIdentifier
 import com.reposilite.token.AccessTokenPermission
 import com.reposilite.token.AccessTokenType.PERSISTENT
 import com.reposilite.token.api.CreateAccessTokenRequest
+import panda.std.ResultAssertions.assertOk
 
 internal abstract class AccessTokenIntegrationSpecification : ReposiliteSpecification() {
 
@@ -31,7 +32,7 @@ internal abstract class AccessTokenIntegrationSpecification : ReposiliteSpecific
         get() = useFacade<AccessTokenFacade>()
 
     protected fun useToken(name: String, secret: String) =
-        accessTokenFacade.createAccessToken(CreateAccessTokenRequest(PERSISTENT, name, secret = secret)).accessToken to secret
+        assertOk(accessTokenFacade.saveToken(CreateAccessTokenRequest(PERSISTENT, name, secret = secret))).accessToken to secret
 
     protected fun useExistingToken(name: String): SessionDetails =
         accessTokenFacade.getAccessToken(name)!!

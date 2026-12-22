@@ -58,6 +58,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
 import panda.std.Quad
+import panda.std.ResultAssertions.assertOk
 import panda.std.asSuccess
 import panda.std.reactive.Reference
 import panda.std.reactive.reference
@@ -219,7 +220,7 @@ internal abstract class MavenSpecification {
     }
 
     protected fun createAccessToken(name: String, secret: String, repository: String, gav: String, permission: RoutePermission): AccessTokenIdentifier =
-        accessTokenFacade.createAccessToken(CreateAccessTokenRequest(TEMPORARY, name, secret = secret))
+        assertOk(accessTokenFacade.saveToken(CreateAccessTokenRequest(TEMPORARY, name, secret = secret)))
             .accessToken
             .also { accessTokenFacade.addRoute(it.identifier, Route("/$repository/${gav.toLocation()}", permission)) }
             .identifier

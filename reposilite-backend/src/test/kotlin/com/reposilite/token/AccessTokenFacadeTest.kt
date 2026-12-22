@@ -23,14 +23,18 @@ import com.reposilite.token.api.AccessTokenLifecycleEvent.Kind.REMOVED
 import com.reposilite.token.api.AccessTokenLifecycleEvent.Kind.UPDATED
 import com.reposilite.token.api.CreateAccessTokenRequest
 import com.reposilite.token.api.UpdateAccessTokenRequest
+import com.reposilite.token.application.AccessTokenComponents
+import com.reposilite.token.infrastructure.InMemoryAccessTokenRepository
 import com.reposilite.token.specification.AccessTokenSpecification
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import panda.std.ResultAssertions.assertError
 import panda.std.ResultAssertions.assertOk
+import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 
 internal class AccessTokenFacadeTest : AccessTokenSpecification() {
 
@@ -43,17 +47,70 @@ internal class AccessTokenFacadeTest : AccessTokenSpecification() {
     }
 
     @Test
-    fun `should create token`() {
-        // given: a name and associated secret to register
-        val name = "reposilite"
+    fun `should resolve persistent tokens in their own in-memory repository`() {
+        // given: a temporary token with the first available identifier
+        val temporary = createToken("temporary").accessToken
 
-        // when: token is created with the given name
-        val accessTokenDetails = createToken(name)
+        // when: the first persistent token is saved without a database
+        val request = CreateAccessTokenRequest(AccessTokenType.PERSISTENT, "persistent")
+        val persistent = assertOk(accessTokenFacade.saveToken(request)).accessToken
 
-        // then: valid token should be created
-        val accessToken = accessTokenDetails.accessToken
-        assertThat(accessToken.name).isEqualTo(name)
-        assertThat(LocalDate.now().isEqual(accessToken.createdAt)).isTrue
+        // then: each identifier resolves to its own token
+        assertThat(persistent.identifier.type).isEqualTo(AccessTokenType.PERSISTENT)
+        assertThat(accessTokenFacade.getAccessTokenById(persistent.identifier)).isEqualTo(persistent)
+        assertThat(accessTokenFacade.getAccessTokenById(temporary.identifier)).isEqualTo(temporary)
+    }
+
+    @Test
+    fun `should reject invalid names before saving a token`() {
+        // given: a token name containing the credentials separator
+        val request = CreateAccessTokenRequest(AccessTokenType.TEMPORARY, "invalid:name")
+
+        // when: the token is saved
+        val result = accessTokenFacade.saveToken(request)
+
+        // then: validation fails without creating a token
+        assertThat(assertError(result).status).isEqualTo(400)
+        assertThat(accessTokenFacade.count()).isZero()
+    }
+
+    @Test
+    fun `should report failed grant writes and invalidate cached credentials after a save`() {
+        // given: a repository that accepts the token but fails to store its permissions
+        val storage = InMemoryAccessTokenRepository()
+        val repository = object : AccessTokenRepository by storage {
+            override fun addPermission(id: AccessTokenIdentifier, permission: AccessTokenPermission): AccessTokenPermission =
+                error("Permission write failed")
+        }
+        val facade = AccessTokenComponents(logger, database = null).accessTokenFacade(temporaryRepository = repository)
+        val events = mutableListOf<AccessTokenLifecycleEvent>()
+        facade.lifecycleEvents.registerEvent<AccessTokenLifecycleEvent> { events.add(it) }
+        val request = CreateAccessTokenRequest(AccessTokenType.TEMPORARY, "ci", permissions = setOf(AccessTokenPermission.MANAGER))
+
+        // when: the grants fail after the token has been saved
+        val result = facade.saveToken(request)
+
+        // then: the caller receives an error and cache listeners see the write
+        assertThat(assertError(result).status).isEqualTo(500)
+        val token = facade.getAccessToken(request.name)!!
+        assertThat(events).containsExactly(AccessTokenLifecycleEvent(token.identifier, CREATED))
+    }
+
+    @Test
+    fun `should create token using the date in the clock's time zone`() {
+        // given: a clock just past midnight in its local time zone
+        val clock = Clock.fixed(Instant.parse("2024-01-01T23:30:00Z"), ZoneOffset.ofHours(2))
+        val facade = AccessTokenComponents(logger, database = null, clock = clock).accessTokenFacade()
+        val request = CreateAccessTokenRequest(AccessTokenType.TEMPORARY, "reposilite", expiresAt = clock.instant().plusSeconds(1))
+
+        // when: a token is created
+        val result = facade.saveToken(request)
+
+        // then: the stored token uses the local date
+        val token = assertOk(result).accessToken
+        assertThat(facade.getAccessToken(token.name)).isEqualTo(token)
+        assertThat(token.name).isEqualTo("reposilite")
+        assertThat(token.createdAt).isEqualTo(LocalDate.of(2024, 1, 2))
     }
 
     @Test
@@ -190,13 +247,13 @@ internal class AccessTokenFacadeTest : AccessTokenSpecification() {
     @Test
     fun `should not find expired token by name`() {
         // given: a token that expires in the past
-        val response = accessTokenFacade.createAccessToken(
+        val response = assertOk(accessTokenFacade.saveToken(
             CreateAccessTokenRequest(
                 type = AccessTokenType.TEMPORARY,
                 name = "expired-token",
                 expiresAt = Instant.now().minusSeconds(60),
             )
-        )
+        ))
 
         // when: token is looked up by name
         val found = accessTokenFacade.getAccessToken("expired-token")
@@ -208,13 +265,13 @@ internal class AccessTokenFacadeTest : AccessTokenSpecification() {
     @Test
     fun `should not find expired token by id`() {
         // given: a token that expires in the past
-        val response = accessTokenFacade.createAccessToken(
+        val response = assertOk(accessTokenFacade.saveToken(
             CreateAccessTokenRequest(
                 type = AccessTokenType.TEMPORARY,
                 name = "expired-token",
                 expiresAt = Instant.now().minusSeconds(60),
             )
-        )
+        ))
 
         // when: token is looked up by id
         val found = accessTokenFacade.getAccessTokenById(response.accessToken.identifier)
@@ -226,13 +283,13 @@ internal class AccessTokenFacadeTest : AccessTokenSpecification() {
     @Test
     fun `should find non-expired token`() {
         // given: a token that expires in the future
-        val response = accessTokenFacade.createAccessToken(
+        val response = assertOk(accessTokenFacade.saveToken(
             CreateAccessTokenRequest(
                 type = AccessTokenType.TEMPORARY,
                 name = "valid-token",
                 expiresAt = Instant.now().plusSeconds(3600),
             )
-        )
+        ))
 
         // when: token is looked up by name
         val found = accessTokenFacade.getAccessToken("valid-token")
@@ -259,20 +316,20 @@ internal class AccessTokenFacadeTest : AccessTokenSpecification() {
     fun `should exclude expired tokens from findAll`() {
         // given: one expired and one valid token
         deleteAllTokens()
-        accessTokenFacade.createAccessToken(
+        assertOk(accessTokenFacade.saveToken(
             CreateAccessTokenRequest(
                 type = AccessTokenType.TEMPORARY,
                 name = "expired",
                 expiresAt = Instant.now().minusSeconds(60),
             )
-        )
-        accessTokenFacade.createAccessToken(
+        ))
+        assertOk(accessTokenFacade.saveToken(
             CreateAccessTokenRequest(
                 type = AccessTokenType.TEMPORARY,
                 name = "valid",
                 expiresAt = Instant.now().plusSeconds(3600),
             )
-        )
+        ))
 
         // when: all tokens are listed
         val allTokens = accessTokenFacade.getAccessTokens()
@@ -286,7 +343,7 @@ internal class AccessTokenFacadeTest : AccessTokenSpecification() {
     fun `should clean up routes and permissions of expired tokens`() {
         // given: an expired token with a route and permission
         deleteAllTokens()
-        val response = accessTokenFacade.createAccessToken(
+        val response = assertOk(accessTokenFacade.saveToken(
             CreateAccessTokenRequest(
                 type = AccessTokenType.TEMPORARY,
                 name = "expired-with-routes",
@@ -294,7 +351,7 @@ internal class AccessTokenFacadeTest : AccessTokenSpecification() {
                 routes = setOf(CreateAccessTokenRequest.Route("/releases", setOf(RoutePermission.READ))),
                 permissions = setOf(AccessTokenPermission.MANAGER),
             )
-        )
+        ))
         val tokenId = response.accessToken.identifier
 
         // when: the expired token is looked up (triggering eviction)
@@ -325,13 +382,13 @@ internal class AccessTokenFacadeTest : AccessTokenSpecification() {
         accessTokenFacade.addPermission(existingToken.identifier, AccessTokenPermission.MANAGER)
 
         // when: a token with the same name and type is created again without permissions
-        val updatedToken = accessTokenFacade.createAccessToken(
+        val updatedToken = assertOk(accessTokenFacade.saveToken(
             CreateAccessTokenRequest(
                 type = existingToken.identifier.type,
                 name = existingToken.name,
                 secret = "updated-secret"
             )
-        ).accessToken
+        )).accessToken
 
         // then: existing token is updated in place and its permissions match the request
         assertThat(updatedToken.identifier).isEqualTo(existingToken.identifier)

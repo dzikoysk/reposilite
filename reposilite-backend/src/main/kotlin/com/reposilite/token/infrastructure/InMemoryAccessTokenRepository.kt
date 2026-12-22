@@ -16,55 +16,62 @@
 
 package com.reposilite.token.infrastructure
 
+import com.reposilite.shared.ErrorResponse
+import com.reposilite.shared.notFoundError
 import com.reposilite.token.AccessToken
 import com.reposilite.token.AccessTokenIdentifier
 import com.reposilite.token.AccessTokenPermission
 import com.reposilite.token.AccessTokenRepository
+import com.reposilite.token.AccessTokenType
 import com.reposilite.token.AccessTokenType.TEMPORARY
 import com.reposilite.token.Route
 import com.reposilite.token.UNINITIALIZED_ENTITY_ID
+import panda.std.Result
+import panda.std.asSuccess
+import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
-internal class InMemoryAccessTokenRepository : AccessTokenRepository {
+internal class InMemoryAccessTokenRepository(
+    private val clock: Clock = Clock.systemUTC(),
+    private val type: AccessTokenType = TEMPORARY
+) : AccessTokenRepository {
 
     private val tokens = ConcurrentHashMap<Int, AccessToken>()
     private val permissions = CopyOnWriteArrayList<Pair<Int, AccessTokenPermission>>()
     private val routes = CopyOnWriteArrayList<Pair<Int, Route>>()
     private val id = AtomicInteger()
 
-    override fun saveAccessToken(accessToken: AccessToken): AccessToken {
-        val initializedAccessToken = when (accessToken.identifier.value) {
-            UNINITIALIZED_ENTITY_ID -> accessToken.copy(identifier = AccessTokenIdentifier(type = TEMPORARY, value = id.incrementAndGet()))
-            else -> accessToken
+    @Deprecated("Use saveToken to handle missing tokens")
+    override fun saveAccessToken(accessToken: AccessToken): AccessToken =
+        saveToken(accessToken).get()
+
+    override fun saveToken(accessToken: AccessToken): Result<AccessToken, ErrorResponse> =
+        when (accessToken.identifier.value) {
+            UNINITIALIZED_ENTITY_ID -> createAccessToken(accessToken).asSuccess()
+            else -> tokens.computeIfPresent(accessToken.identifier.value) { _, existing ->
+                accessToken.copy(owner = existing.owner)
+            }?.asSuccess() ?: notFoundError("Token not found")
         }
 
-        tokens[initializedAccessToken.identifier.value] = initializedAccessToken
-        return initializedAccessToken
+    private fun createAccessToken(accessToken: AccessToken): AccessToken {
+        val identifier = AccessTokenIdentifier(type = type, value = id.incrementAndGet())
+        val created = accessToken.copy(identifier = identifier)
+        tokens[identifier.value] = created
+        return created
     }
 
     override fun deleteAccessToken(id: AccessTokenIdentifier) {
         evict(id)
     }
 
-    override fun findAccessTokenById(id: AccessTokenIdentifier): AccessToken? {
-        val token = tokens[id.value] ?: return null
-        if (token.isExpired()) {
-            evict(token.identifier)
-            return null
-        }
-        return token
-    }
+    override fun findAccessTokenById(id: AccessTokenIdentifier): AccessToken? =
+        tokens[id.value]?.takeUnless { evictIfExpired(it) }
 
-    override fun findAccessTokenByName(name: String): AccessToken? {
-        val token = tokens.values.firstOrNull { it.name == name } ?: return null
-        if (token.isExpired()) {
-            evict(token.identifier)
-            return null
-        }
-        return token
-    }
+    override fun findAccessTokenByName(name: String): AccessToken? =
+        tokens.values.firstOrNull { it.name == name }
+            ?.takeUnless { evictIfExpired(it) }
 
     override fun addPermission(id: AccessTokenIdentifier, permission: AccessTokenPermission): AccessTokenPermission {
         permissions.add(id.value to permission)
@@ -101,19 +108,33 @@ internal class InMemoryAccessTokenRepository : AccessTokenRepository {
             .toSet()
 
     override fun findAll(): Collection<AccessToken> {
-        val expired = tokens.values.filter { it.isExpired() }
-        expired.forEach { evict(it.identifier) }
+        evictExpired()
         return tokens.values.toList()
     }
 
     override fun countAccessTokens(): Long {
-        val expired = tokens.values.filter { it.isExpired() }
-        expired.forEach { evict(it.identifier) }
+        evictExpired()
         return tokens.size.toLong()
+    }
+
+    private fun evictExpired() {
+        tokens.values.forEach { evictIfExpired(it) }
+    }
+
+    private fun evictIfExpired(token: AccessToken): Boolean {
+        if (!token.isExpired(clock.instant())) return false
+
+        val id = token.identifier
+        if (tokens.remove(id.value, token)) removeGrants(id)
+        return true
     }
 
     private fun evict(id: AccessTokenIdentifier) {
         tokens.remove(id.value)
+        removeGrants(id)
+    }
+
+    private fun removeGrants(id: AccessTokenIdentifier) {
         permissions.removeIf { it.first == id.value }
         routes.removeIf { it.first == id.value }
     }
