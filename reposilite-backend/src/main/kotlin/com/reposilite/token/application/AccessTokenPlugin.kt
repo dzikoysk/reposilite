@@ -54,9 +54,9 @@ internal class AccessTokenPlugin : ReposilitePlugin() {
             runMigrations = parameters().runMigrations
         ).accessTokenFacade()
 
-        parameters().tokens.forEach {
-            val (token) = accessTokenFacade.createAccessToken(it)
-            accessTokenFacade.addPermission(token.identifier, MANAGER)
+        parameters().tokens.forEach { request ->
+            accessTokenFacade.saveToken(request.copy(permissions = request.permissions + MANAGER))
+                .orThrow { IllegalStateException("Cannot initialize token '${request.name}': ${it.message}") }
         }
 
         event { event: CommandsSetupEvent ->

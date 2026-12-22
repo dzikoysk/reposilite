@@ -19,6 +19,7 @@ package com.reposilite.token.infrastructure
 import com.reposilite.console.CommandContext
 import com.reposilite.console.CommandStatus.FAILED
 import com.reposilite.console.api.ReposiliteCommand
+import com.reposilite.shared.notFound
 import com.reposilite.token.AccessTokenFacade
 import com.reposilite.token.Route
 import com.reposilite.token.RoutePermission
@@ -46,34 +47,33 @@ internal class RouteAdd(private val accessTokenFacade: AccessTokenFacade) : Repo
     private lateinit var permissions: String
 
     override fun execute(context: CommandContext) {
-        accessTokenFacade.getAccessToken(name)
-            ?.also { token ->
-                val mappedPermissions = mapPermissions() ?: let {
-                    context.status = FAILED
-                    context.append("Unknown permission shortcuts (${permissions.toCharArray().joinToString()})")
-                    context.append("Available options (${RoutePermission.entries.joinToString { perm -> perm.shortcut }})")
-                    return
-                }
+        val token = accessTokenFacade.getAccessToken(name) ?: return context.tokenError(name, notFound())
+        val mappedPermissions = mapPermissions() ?: let {
+            context.status = FAILED
+            context.append("Unknown permission shortcuts (${permissions.toCharArray().joinToString()})")
+            context.append("Available options (${RoutePermission.entries.joinToString { perm -> perm.shortcut }})")
+            return
+        }
 
-                if (!route.startsWith("/")) {
-                    route = "/$route"
-                    context.append("Provided route has been prefixed with /")
-                }
+        if (!route.startsWith("/")) {
+            route = "/$route"
+            context.append("Provided route has been prefixed with /")
+        }
 
-                val routes = accessTokenFacade.getRoutes(token.identifier)
+        val routes = accessTokenFacade.getRoutes(token.identifier)
 
-                if (routes.any { entry -> entry.path == route }) {
-                    context.append("${context.effect { BOLD }}[*] Token $name already has route with path $route, so it will be overridden [*]${context.effect { RESET }}")
-                    accessTokenFacade.deleteRoutesByPath(token.identifier, route)
-                }
+        if (routes.any { entry -> entry.path == route }) {
+            context.append("${context.effect { BOLD }}[*] Token $name already has route with path $route, so it will be overridden [*]${context.effect { RESET }}")
+            val removed = accessTokenFacade.deleteRoutesByPath(token.identifier, route)
+            if (removed.isErr) return context.tokenError(name, removed.error)
+        }
 
-                mappedPermissions.forEach { accessTokenFacade.addRoute(token.identifier, Route(route, it)) }
-                context.append("Route $route has been added to token ${token.name} with permissions $mappedPermissions")
-            }
-            ?: run {
-                context.status = FAILED
-                context.append("Token $name not found")
-            }
+        for (permission in mappedPermissions) {
+            val added = accessTokenFacade.addRoute(token.identifier, Route(route, permission))
+            if (added.isErr) return context.tokenError(name, added.error)
+        }
+
+        context.append("Route $route has been added to token ${token.name} with permissions $mappedPermissions")
     }
 
     private fun mapPermissions(): Set<RoutePermission>? =
@@ -95,15 +95,10 @@ internal class RouteRemove(private val accessTokenFacade: AccessTokenFacade) : R
     private lateinit var path: String
 
     override fun execute(context: CommandContext) {
-        accessTokenFacade.getAccessToken(name)
-            ?.also { token ->
-                RoutePermission.entries.forEach { accessTokenFacade.deleteRoute(token.identifier, Route(path, it)) }
-                context.append("Routes of token $name has been updated")
-            }
-            ?: run {
-                context.status = FAILED
-                context.append("Token $name not found")
-            }
+        val token = accessTokenFacade.getAccessToken(name) ?: return context.tokenError(name, notFound())
+        accessTokenFacade.deleteRoutesByPath(token.identifier, path)
+            .peek { context.append("Routes of token $name have been updated") }
+            .onError { context.tokenError(name, it) }
     }
 
 }

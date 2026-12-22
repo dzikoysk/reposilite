@@ -52,12 +52,14 @@ import com.reposilite.token.Route
 import com.reposilite.token.RoutePermission
 import com.reposilite.token.api.CreateAccessTokenRequest
 import com.reposilite.token.application.AccessTokenComponents
+import com.reposilite.user.application.UserComponents
 import io.javalin.http.ContentType.TEXT_XML
 import io.javalin.http.HttpStatus.BAD_GATEWAY
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
 import panda.std.Quad
+import panda.std.ResultAssertions.assertOk
 import panda.std.asSuccess
 import panda.std.reactive.Reference
 import panda.std.reactive.reference
@@ -109,7 +111,7 @@ internal abstract class MavenSpecification {
         accessTokenFacade = accessTokenFacade,
         failureFacade = failureFacade,
         authenticationSettings = AuthenticationSettings().toReference(),
-    ).authenticationFacade()
+    ).authenticationFacade(UserComponents().userFacade())
 
     abstract fun repositories(): List<RepositorySettings>
 
@@ -219,9 +221,9 @@ internal abstract class MavenSpecification {
     }
 
     protected fun createAccessToken(name: String, secret: String, repository: String, gav: String, permission: RoutePermission): AccessTokenIdentifier =
-        accessTokenFacade.createAccessToken(CreateAccessTokenRequest(TEMPORARY, name, secret = secret))
+        assertOk(accessTokenFacade.saveToken(CreateAccessTokenRequest(TEMPORARY, name, secret = secret)))
             .accessToken
-            .also { accessTokenFacade.addRoute(it.identifier, Route("/$repository/${gav.toLocation()}", permission)) }
+            .also { assertOk(accessTokenFacade.addRoute(it.identifier, Route("/$repository/${gav.toLocation()}", permission))) }
             .identifier
 
     private fun String.isAllowed(): Boolean =

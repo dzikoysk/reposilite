@@ -36,7 +36,7 @@ import kotlin.io.path.writeText
 class ExportService {
 
     fun exportToFile(tokens: Collection<AccessTokenDetails>, toFile: Path): Path =
-        toFile.also { it.writeText(DEFAULT_OBJECT_MAPPER.writeValueAsString(tokens), options = arrayOf(TRUNCATE_EXISTING, CREATE)) }
+        toFile.also { it.writeText(DEFAULT_OBJECT_MAPPER.writeValueAsString(tokens.filter { it.accessToken.owner == null }), options = arrayOf(TRUNCATE_EXISTING, CREATE)) }
 
     fun importFromFile(fromFile: Path): Result<Collection<AccessTokenDetails>, Exception> =
         supplyThrowing { DEFAULT_OBJECT_MAPPER.readValue<List<AccessTokenDetails>>(fromFile.readText()) }
@@ -50,12 +50,8 @@ internal class ExportTokensCommand(val workingDirectory: Path, val accessTokenFa
     lateinit var name: String
 
     override fun execute(context: CommandContext) {
-        workingDirectory.resolve(name)
-            .let { accessTokenFacade.exportToFile(it) }
-            .also {
-                context.append("${accessTokenFacade.count()} token(s) found.")
-                context.append("All tokens have been exported to ${it.absolute()} in JSON format.")
-            }
+        val file = accessTokenFacade.exportToFile(workingDirectory.resolve(name))
+        context.append("Standalone tokens have been exported to ${file.absolute()} in JSON format.")
     }
 
 }
@@ -76,8 +72,14 @@ internal class ImportTokensCommand(val workingDirectory: Path, val accessTokenFa
             }
             .orNull()
             ?.also { context.append("Importing ${it.size} token(s) from ${workingDirectory.resolve(name).absolute()} file:") }
-            ?.map { accessTokenFacade.addAccessToken(it) }
-            ?.forEach { context.append("Access token '${it.name}' has been imported.") }
+            ?.forEach { details ->
+                accessTokenFacade.importToken(details)
+                    .peek { context.append("Access token '${it.name}' has been imported.") }
+                    .onError {
+                        context.status = FAILED
+                        context.append("Cannot import token '${details.accessToken.name}': ${it.message}")
+                    }
+            }
     }
 
 }

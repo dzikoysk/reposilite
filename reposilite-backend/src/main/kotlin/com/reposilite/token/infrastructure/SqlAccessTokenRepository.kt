@@ -20,7 +20,11 @@ package com.reposilite.token.infrastructure
 
 import com.reposilite.DatabaseMigrations.MIGRATION_004
 import com.reposilite.journalist.Journalist
+import com.reposilite.shared.ErrorResponse
+import com.reposilite.shared.badRequestError
 import com.reposilite.shared.extensions.andOf
+import com.reposilite.shared.internalServerError
+import com.reposilite.shared.notFoundError
 import com.reposilite.token.AccessToken
 import com.reposilite.token.AccessTokenIdentifier
 import com.reposilite.token.AccessTokenPermission
@@ -32,6 +36,7 @@ import com.reposilite.token.RoutePermission.Companion.findRoutePermissionByIdent
 import com.reposilite.token.UNINITIALIZED_ENTITY_ID
 import com.reposilite.token.application.AccessTokenPlugin.Companion.MAX_ROUTE_LENGTH
 import com.reposilite.token.application.AccessTokenPlugin.Companion.MAX_TOKEN_NAME
+import java.sql.SQLException
 import java.util.UUID
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ReferenceOption.CASCADE
@@ -52,6 +57,8 @@ import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
+import panda.std.Result
+import panda.std.asSuccess
 import panda.std.firstAndMap
 
 object AccessTokenTable : IntIdTable("access_token") {
@@ -114,13 +121,20 @@ internal class SqlAccessTokenRepository(
         }
     }
 
-    override fun saveAccessToken(accessToken: AccessToken): AccessToken =
-        transaction(database) {
+    override fun saveToken(
+        accessToken: AccessToken,
+        permissions: Set<AccessTokenPermission>?,
+        routes: Set<Route>?
+    ): Result<AccessToken, ErrorResponse> {
+        if (accessToken.owner != null) return badRequestError("Persistent tokens do not support ownership")
+
+        return transaction(database) {
             when (accessToken.identifier.value) {
-                UNINITIALIZED_ENTITY_ID -> createAccessToken(accessToken)
+                UNINITIALIZED_ENTITY_ID -> createAccessToken(accessToken).asSuccess()
                 else -> updateAccessToken(accessToken)
-            }
+            }.peek { token -> replaceGrants(token.identifier, permissions, routes) }
         }
+    }
 
     private fun createAccessToken(accessToken: AccessToken): AccessToken {
         AccessTokenTable.insert {
@@ -133,50 +147,95 @@ internal class SqlAccessTokenRepository(
         return accessToken.copy(identifier = AccessTokenIdentifier(PERSISTENT, getIdByName(accessToken.name)))
     }
 
-    private fun updateAccessToken(accessToken: AccessToken): AccessToken {
-        AccessTokenTable.update({ AccessTokenTable.id eq accessToken.identifier.value }, body = {
+    private fun updateAccessToken(accessToken: AccessToken): Result<AccessToken, ErrorResponse> {
+        val updated = AccessTokenTable.update({ AccessTokenTable.id eq accessToken.identifier.value }, body = {
             it[this.name] = accessToken.name
             it[this.secret] = accessToken.encryptedSecret
             it[this.createdAt] = accessToken.createdAt
             it[this.description] = accessToken.description
             it[this.expiresAt] = accessToken.expiresAt
         })
-        return accessToken
-    }
-
-    override fun addPermission(id: AccessTokenIdentifier, permission: AccessTokenPermission) =
-        transaction(database) {
-            PermissionToAccessTokenTable.insert {
-                it[this.accessTokenId] = EntityID(id.value, AccessTokenTable)
-                it[this.permission] = permission.identifier
-            }
-            permission
-        }
-
-    override fun deletePermission(id: AccessTokenIdentifier, permission: AccessTokenPermission) {
-        transaction(database) {
-            PermissionToAccessTokenTable.deleteWhere {
-                Op.andOf(
-                    { PermissionToAccessTokenTable.accessTokenId eq id.value },
-                    { PermissionToAccessTokenTable.permission eq permission.identifier }
-                )
-            }
+        return when {
+            updated > 0 || findAccessTokenById(accessToken.identifier) != null -> accessToken.asSuccess()
+            else -> notFoundError("Token not found")
         }
     }
 
-    override fun addRoute(id: AccessTokenIdentifier, route: Route): Route =
-        transaction(database) {
-            PermissionToRouteTable.insert {
-                it[this.accessTokenId] = EntityID(id.value, AccessTokenTable)
-                it[this.routeId] = UUID.nameUUIDFromBytes(route.path.toByteArray())
-                it[this.route] = route.path
-                it[this.permission] = route.permission.identifier
+    private fun modifyGrants(id: AccessTokenIdentifier, update: () -> Unit): Result<Unit, ErrorResponse> =
+        try {
+            transaction(database) {
+                val token = AccessTokenTable.select(AccessTokenTable.id).where { AccessTokenTable.id eq id.value }.forUpdate()
+                if (token.firstOrNull() == null) return@transaction notFoundError("Token not found")
+                update().asSuccess()
             }
-            route
+        } catch (exception: SQLException) {
+            journalist.logger.exception(exception)
+            internalServerError("Failed to update access token")
         }
 
-    override fun deleteRoutesByPath(id: AccessTokenIdentifier, path: String) {
-        transaction(database) {
+    override fun updateGrants(
+        id: AccessTokenIdentifier,
+        permissions: Set<AccessTokenPermission>?,
+        routes: Set<Route>?
+    ): Result<Unit, ErrorResponse> =
+        modifyGrants(id) { replaceGrants(id, permissions, routes) }
+
+    private fun replaceGrants(
+        id: AccessTokenIdentifier,
+        permissions: Set<AccessTokenPermission>?,
+        routes: Set<Route>?
+    ) {
+        if (permissions != null) {
+            val current = findAccessTokenPermissionsById(id)
+            (current - permissions).forEach { removePermission(id, it) }
+            (permissions - current).forEach { insertPermission(id, it) }
+        }
+
+        if (routes != null) {
+            val current = findAccessTokenRoutesById(id)
+            (current - routes).forEach { removeRoute(id, it) }
+            (routes - current).forEach { insertRoute(id, it) }
+        }
+    }
+
+    override fun addPermission(id: AccessTokenIdentifier, permission: AccessTokenPermission): Result<AccessTokenPermission, ErrorResponse> =
+        modifyGrants(id) { insertPermission(id, permission) }.map { permission }
+
+    private fun insertPermission(id: AccessTokenIdentifier, permission: AccessTokenPermission) {
+        PermissionToAccessTokenTable.insert {
+            it[this.accessTokenId] = EntityID(id.value, AccessTokenTable)
+            it[this.permission] = permission.identifier
+        }
+    }
+
+    override fun deletePermission(id: AccessTokenIdentifier, permission: AccessTokenPermission): Result<Unit, ErrorResponse> =
+        modifyGrants(id) { removePermission(id, permission) }
+
+    private fun removePermission(id: AccessTokenIdentifier, permission: AccessTokenPermission) {
+        PermissionToAccessTokenTable.deleteWhere {
+            Op.andOf(
+                { PermissionToAccessTokenTable.accessTokenId eq id.value },
+                { PermissionToAccessTokenTable.permission eq permission.identifier }
+            )
+        }
+    }
+
+    override fun addRoute(id: AccessTokenIdentifier, route: Route): Result<Route, ErrorResponse> {
+        if (route.path.length > MAX_ROUTE_LENGTH) return badRequestError("Token route is too long")
+        return modifyGrants(id) { insertRoute(id, route) }.map { route }
+    }
+
+    private fun insertRoute(id: AccessTokenIdentifier, route: Route) {
+        PermissionToRouteTable.insert {
+            it[this.accessTokenId] = EntityID(id.value, AccessTokenTable)
+            it[this.routeId] = UUID.nameUUIDFromBytes(route.path.toByteArray())
+            it[this.route] = route.path
+            it[this.permission] = route.permission.identifier
+        }
+    }
+
+    override fun deleteRoutesByPath(id: AccessTokenIdentifier, path: String): Result<Unit, ErrorResponse> =
+        modifyGrants(id) {
             PermissionToRouteTable.deleteWhere {
                 Op.andOf(
                     { PermissionToRouteTable.accessTokenId eq id.value },
@@ -184,17 +243,17 @@ internal class SqlAccessTokenRepository(
                 )
             }
         }
-    }
 
-    override fun deleteRoute(id: AccessTokenIdentifier, route: Route) {
-        transaction(database) {
-            PermissionToRouteTable.deleteWhere {
-                Op.andOf(
-                    { PermissionToRouteTable.accessTokenId eq id.value },
-                    { PermissionToRouteTable.route eq route.path  },
-                    { PermissionToRouteTable.permission eq route.permission.identifier }
-                )
-            }
+    override fun deleteRoute(id: AccessTokenIdentifier, route: Route): Result<Unit, ErrorResponse> =
+        modifyGrants(id) { removeRoute(id, route) }
+
+    private fun removeRoute(id: AccessTokenIdentifier, route: Route) {
+        PermissionToRouteTable.deleteWhere {
+            Op.andOf(
+                { PermissionToRouteTable.accessTokenId eq id.value },
+                { PermissionToRouteTable.route eq route.path },
+                { PermissionToRouteTable.permission eq route.permission.identifier }
+            )
         }
     }
 

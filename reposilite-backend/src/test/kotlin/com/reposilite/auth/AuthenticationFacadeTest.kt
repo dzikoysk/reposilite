@@ -69,14 +69,14 @@ internal class AuthenticationFacadeTest : AuthenticationSpecification() {
         // given: a token that has already expired
         val name = "expired"
         val secret = "secret"
-        accessTokenFacade.createAccessToken(
+        assertOk(accessTokenFacade.saveToken(
             CreateAccessTokenRequest(
                 type = AccessTokenType.PERSISTENT,
                 name = name,
                 secret = secret,
                 expiresAt = Instant.now().minusSeconds(60)
             )
-        )
+        ))
 
         // when: an authentication is requested with its credentials
         val response = authenticationFacade.authenticateByCredentials(Credentials("host", name, secret))
@@ -153,6 +153,7 @@ internal class AuthenticationFacadeTest : AuthenticationSpecification() {
             var elapsed = Duration.ZERO
             val authenticators = sortedSetOf<Authenticator>(Authenticator.priorityComparator, BasicAuthenticator(accessTokenFacade))
             val facade = AuthenticationFacade(
+                authorization = AuthorizationService(accessTokenFacade, userFacade),
                 journalist = logger,
                 authenticators = authenticators,
                 accessTokenFacade = accessTokenFacade,
@@ -160,14 +161,14 @@ internal class AuthenticationFacadeTest : AuthenticationSpecification() {
                 clock = clock,
                 ticker = { elapsed.toNanos() }
             )
-            val token = accessTokenFacade.createAccessToken(
+            val token = assertOk(accessTokenFacade.saveToken(
                 CreateAccessTokenRequest(
                     type = AccessTokenType.TEMPORARY,
                     name = credentials.name,
                     secret = credentials.secret,
                     expiresAt = expiresInMinutes?.let { clock.instant().plus(Duration.ofMinutes(it)) }
                 )
-            ).accessToken
+            )).accessToken
             assertOk(token, facade.authenticateByCredentials(credentials))
             authenticators.clear()
 

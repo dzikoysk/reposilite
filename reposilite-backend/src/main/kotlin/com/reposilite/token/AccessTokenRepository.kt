@@ -16,9 +16,20 @@
 
 package com.reposilite.token
 
+import com.reposilite.shared.ErrorResponse
+import panda.std.Result
+
 interface AccessTokenRepository {
 
-    fun saveAccessToken(accessToken: AccessToken): AccessToken
+    fun saveToken(
+        accessToken: AccessToken,
+        permissions: Set<AccessTokenPermission>? = null,
+        routes: Set<Route>? = null
+    ): Result<AccessToken, ErrorResponse>
+
+    @Deprecated("Use saveToken to handle missing tokens")
+    fun saveAccessToken(accessToken: AccessToken): AccessToken =
+        saveToken(accessToken).get()
 
     fun deleteAccessToken(id: AccessTokenIdentifier)
 
@@ -26,17 +37,23 @@ interface AccessTokenRepository {
 
     fun findAccessTokenByName(name: String): AccessToken?
 
-    fun addPermission(id: AccessTokenIdentifier, permission: AccessTokenPermission): AccessTokenPermission
+    fun updateGrants(
+        id: AccessTokenIdentifier,
+        permissions: Set<AccessTokenPermission>?,
+        routes: Set<Route>?
+    ): Result<Unit, ErrorResponse>
 
-    fun deletePermission(id: AccessTokenIdentifier, permission: AccessTokenPermission)
+    fun addPermission(id: AccessTokenIdentifier, permission: AccessTokenPermission): Result<AccessTokenPermission, ErrorResponse>
+
+    fun deletePermission(id: AccessTokenIdentifier, permission: AccessTokenPermission): Result<Unit, ErrorResponse>
 
     fun findAccessTokenPermissionsById(id: AccessTokenIdentifier): Set<AccessTokenPermission>
 
-    fun addRoute(id: AccessTokenIdentifier, route: Route): Route
+    fun addRoute(id: AccessTokenIdentifier, route: Route): Result<Route, ErrorResponse>
 
-    fun deleteRoute(id: AccessTokenIdentifier, route: Route)
+    fun deleteRoute(id: AccessTokenIdentifier, route: Route): Result<Unit, ErrorResponse>
 
-    fun deleteRoutesByPath(id: AccessTokenIdentifier, path: String)
+    fun deleteRoutesByPath(id: AccessTokenIdentifier, path: String): Result<Unit, ErrorResponse>
 
     fun findAccessTokenRoutesById(id: AccessTokenIdentifier): Set<Route>
 
