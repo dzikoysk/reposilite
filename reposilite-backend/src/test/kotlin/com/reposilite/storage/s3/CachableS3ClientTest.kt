@@ -115,5 +115,37 @@ class CachableS3ClientTest {
         client.headObject(HeadObjectRequest.builder().key(mavenMetadata2).build())
         assertThat(headRequests.get()).isEqualTo(4)
     }
+
+    @Test
+    fun `should invalidate maven-metadata xml for keys that are not valid file system paths`() {
+        val key = "parent/foo:bar/baz?.txt"
+        val mavenMetadata = "parent/maven-metadata.xml"
+
+        client.headObject(HeadObjectRequest.builder().key(mavenMetadata).build())
+        assertThat(headRequests.get()).isEqualTo(1)
+
+        client.deleteObject(DeleteObjectRequest.builder().key(key).build())
+
+        client.headObject(HeadObjectRequest.builder().key(mavenMetadata).build())
+        assertThat(headRequests.get()).isEqualTo(2)
+    }
+
+    @Test
+    fun `should invalidate maven-metadata xml next to deleted directory marker`() {
+        val directoryMarker = "g/a/1.0/"
+        val artifactMetadata = "g/a/maven-metadata.xml"
+        val groupMetadata = "g/maven-metadata.xml"
+
+        client.headObject(HeadObjectRequest.builder().key(artifactMetadata).build())
+        client.headObject(HeadObjectRequest.builder().key(groupMetadata).build())
+        assertThat(headRequests.get()).isEqualTo(2)
+
+        client.deleteObject(DeleteObjectRequest.builder().key(directoryMarker).build())
+
+        client.headObject(HeadObjectRequest.builder().key(artifactMetadata).build())
+        assertThat(headRequests.get()).isEqualTo(3)
+        client.headObject(HeadObjectRequest.builder().key(groupMetadata).build())
+        assertThat(headRequests.get()).isEqualTo(3)
+    }
 }
 
