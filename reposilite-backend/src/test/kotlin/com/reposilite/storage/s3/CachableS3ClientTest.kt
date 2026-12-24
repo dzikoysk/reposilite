@@ -115,5 +115,19 @@ class CachableS3ClientTest {
         client.headObject(HeadObjectRequest.builder().key(mavenMetadata2).build())
         assertThat(headRequests.get()).isEqualTo(4)
     }
+
+    @Test
+    fun `should invalidate maven-metadata xml for keys that are not valid file system paths`() {
+        val key = "parent/foo:bar/baz?.txt"
+        val mavenMetadata = "parent/maven-metadata.xml"
+
+        client.headObject(HeadObjectRequest.builder().key(mavenMetadata).build())
+        assertThat(headRequests.get()).isEqualTo(1)
+
+        client.deleteObject(DeleteObjectRequest.builder().key(key).build())
+
+        client.headObject(HeadObjectRequest.builder().key(mavenMetadata).build())
+        assertThat(headRequests.get()).isEqualTo(2)
+    }
 }
 
