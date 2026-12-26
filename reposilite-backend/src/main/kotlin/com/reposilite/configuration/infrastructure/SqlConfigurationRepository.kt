@@ -26,6 +26,7 @@ import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
+import java.sql.SQLException
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -47,6 +48,20 @@ internal class SqlConfigurationRepository(private val database: Database) : Conf
     }
 
     override fun saveConfiguration(name: String, configuration: String) {
+        try {
+            writeConfiguration(name, configuration)
+        } catch (exception: SQLException) {
+            // Both the driver message and the cause can contain the entire configuration.
+            val source = exception.cause ?: exception
+            throw SQLException(
+                "Cannot save configuration (${source.javaClass.name}, SQL state: ${exception.sqlState}, code: ${exception.errorCode})",
+                exception.sqlState,
+                exception.errorCode
+            ).also { it.stackTrace = source.stackTrace }
+        }
+    }
+
+    private fun writeConfiguration(name: String, configuration: String) {
         transaction(database) {
             if (findSharedConfigurationContent(name) == null) {
                 SettingsTable.insert {
