@@ -18,12 +18,12 @@ package com.reposilite.web.infrastructure
 
 import com.reposilite.web.api.ReposiliteRoute
 import com.reposilite.web.api.ReposiliteRoutes
-import io.javalin.community.routing.Route.BEFORE
+import io.javalin.community.routing.Route.AFTER
 
 internal class EndpointAccessLoggingHandler : ReposiliteRoutes() {
 
-    private val collectRequests = ReposiliteRoute<Unit>("/<*>", BEFORE) {
-        logger.debug("${ctx.method()} $uri from ${ctx.ip()}")
+    private val collectRequests = ReposiliteRoute<Unit>("/<*>", AFTER) {
+        logger.debug("${ctx.method()} ${ctx.routePattern()} from ${ctx.ip()}")
     }
 
     override val routes = routes(collectRequests)

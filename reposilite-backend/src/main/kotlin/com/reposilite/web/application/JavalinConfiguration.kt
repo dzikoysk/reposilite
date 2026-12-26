@@ -30,6 +30,7 @@ import com.reposilite.web.api.RoutingSetupEvent
 import com.reposilite.web.infrastructure.ApiCacheBypassHandler
 import com.reposilite.web.infrastructure.EndpointAccessLoggingHandler
 import com.reposilite.web.infrastructure.createReposiliteDsl
+import com.reposilite.web.infrastructure.enableDebugRequestLogging
 import com.reposilite.web.infrastructure.resolveClientIp
 import io.javalin.community.ssl.SslPlugin
 import io.javalin.compression.Brotli
@@ -201,10 +202,8 @@ internal object JavalinConfiguration {
 
     private fun configureDebug(journalist: Journalist, localConfiguration: LocalConfiguration, config: JavalinConfig) {
         if (localConfiguration.debugEnabled.get()) {
-            // config.requestCacheSize = FilesUtils.displaySizeToBytesCount(System.getProperty("reposilite.requestCacheSize", "8MB"));
-            // Reposilite.getLogger().debug("requestCacheSize set to " + config.requestCacheSize + " bytes");
             journalist.logger.info("Debug enabled")
-            config.bundledPlugins.enableDevLogging()
+            config.enableDebugRequestLogging(journalist.logger)
         }
     }
 

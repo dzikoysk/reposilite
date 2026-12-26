@@ -263,7 +263,12 @@ tasks.named<Test>("integration") {
     // Floci (used in S3 integration tests) does not auto-rewrite virtual-host requests
     // to the container's random port, so the AWS SDK must use path-style addressing.
     systemProperty("reposilite.s3.pathStyleAccessEnabled", "true")
-    // Replace and disable the file writer to avoid creating production log files in integration tests.
+    // Logging tests use the application logger, which also enables the startup version check.
+    systemProperty("reposilite.status.remote-version-check", "false")
+}
+
+tasks.withType<Test>().configureEach {
+    // Parallel test workers must not rotate the same log file.
     systemProperties(mapOf("tinylog.writerFile" to "console", "tinylog.writerFile.level" to "off"))
 }
 

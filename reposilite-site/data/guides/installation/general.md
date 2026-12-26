@@ -140,7 +140,9 @@ defaultFrontend: true
 # It's not recommended to mount Reposilite under custom base path
 # and you should always prioritize subdomain over this option.
 basePath: /
-# Debug mode
+# Debug mode logs HTTP methods, route patterns, status codes and timings.
+# It also logs WebSocket connections, close codes and error types.
+# The request logger omits headers, query strings, bodies and WebSocket messages.
 debugEnabled: false
 ```
 
