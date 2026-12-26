@@ -127,13 +127,13 @@ internal class LdapAuthenticatorTest : LdapSpecification() {
 
         @Test
         fun `should authenticate existing ldap user`() {
-            val createdToken = accessTokenFacade.createAccessToken(
+            val createdToken = assertOk(accessTokenFacade.saveToken(
                 CreateAccessTokenRequest(
                     type = TEMPORARY,
                     name = "Bella Swan",
                     secret = "secret"
                 )
-            )
+            ))
 
             val authenticationResult = authenticator.authenticate(
                 Credentials(
@@ -291,14 +291,14 @@ internal class LdapAuthenticatorTest : LdapSpecification() {
         @Test
         fun `should reject empty password for an existing manager token through authentication facade`() {
             // given: an existing LDAP user has a manager token
-            accessTokenFacade.createAccessToken(
+            assertOk(accessTokenFacade.saveToken(
                 CreateAccessTokenRequest(
                     type = TEMPORARY,
                     name = "Alice Cullen",
                     secret = "local-secret",
                     permissions = setOf(MANAGER)
                 )
-            )
+            ))
 
             // when: authentication is requested with an empty password
             val authenticationResult = authenticationFacade.authenticateByCredentials(

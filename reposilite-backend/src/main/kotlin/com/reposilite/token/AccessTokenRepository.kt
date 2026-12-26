@@ -16,8 +16,17 @@
 
 package com.reposilite.token
 
+import com.reposilite.shared.ErrorResponse
+import panda.std.Result
+import panda.std.asSuccess
+
 interface AccessTokenRepository {
 
+    @Suppress("DEPRECATION")
+    fun saveToken(accessToken: AccessToken): Result<AccessToken, ErrorResponse> =
+        saveAccessToken(accessToken).asSuccess()
+
+    @Deprecated("Use saveToken to handle missing tokens")
     fun saveAccessToken(accessToken: AccessToken): AccessToken
 
     fun deleteAccessToken(id: AccessTokenIdentifier)

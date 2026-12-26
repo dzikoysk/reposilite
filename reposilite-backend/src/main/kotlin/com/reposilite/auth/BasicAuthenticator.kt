@@ -34,7 +34,7 @@ internal class BasicAuthenticator(private val accessTokenFacade: AccessTokenFaca
 
     private fun authenticate(name: String, secret: Secret): Result<AccessTokenDto, ErrorResponse> =
         accessTokenFacade.getAccessToken(name)
-            ?.takeIf { !it.isExpired() && accessTokenFacade.secretMatches(it.identifier, secret.value) }
+            ?.takeIf { !accessTokenFacade.isExpired(it) && accessTokenFacade.secretMatches(it.identifier, secret.value) }
             ?.asSuccess()
             ?: unauthorizedError("Invalid authorization credentials")
 

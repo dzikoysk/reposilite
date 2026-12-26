@@ -20,7 +20,10 @@ package com.reposilite.token.infrastructure
 
 import com.reposilite.DatabaseMigrations.MIGRATION_004
 import com.reposilite.journalist.Journalist
+import com.reposilite.shared.ErrorResponse
+import com.reposilite.shared.badRequestError
 import com.reposilite.shared.extensions.andOf
+import com.reposilite.shared.notFoundError
 import com.reposilite.token.AccessToken
 import com.reposilite.token.AccessTokenIdentifier
 import com.reposilite.token.AccessTokenPermission
@@ -52,6 +55,8 @@ import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
+import panda.std.Result
+import panda.std.asSuccess
 import panda.std.firstAndMap
 
 object AccessTokenTable : IntIdTable("access_token") {
@@ -114,13 +119,20 @@ internal class SqlAccessTokenRepository(
         }
     }
 
+    @Deprecated("Use saveToken to handle missing tokens")
     override fun saveAccessToken(accessToken: AccessToken): AccessToken =
-        transaction(database) {
+        saveToken(accessToken).get()
+
+    override fun saveToken(accessToken: AccessToken): Result<AccessToken, ErrorResponse> {
+        if (accessToken.owner != null) return badRequestError("Persistent tokens do not support ownership")
+
+        return transaction(database) {
             when (accessToken.identifier.value) {
-                UNINITIALIZED_ENTITY_ID -> createAccessToken(accessToken)
+                UNINITIALIZED_ENTITY_ID -> createAccessToken(accessToken).asSuccess()
                 else -> updateAccessToken(accessToken)
             }
         }
+    }
 
     private fun createAccessToken(accessToken: AccessToken): AccessToken {
         AccessTokenTable.insert {
@@ -133,15 +145,18 @@ internal class SqlAccessTokenRepository(
         return accessToken.copy(identifier = AccessTokenIdentifier(PERSISTENT, getIdByName(accessToken.name)))
     }
 
-    private fun updateAccessToken(accessToken: AccessToken): AccessToken {
-        AccessTokenTable.update({ AccessTokenTable.id eq accessToken.identifier.value }, body = {
+    private fun updateAccessToken(accessToken: AccessToken): Result<AccessToken, ErrorResponse> {
+        val updated = AccessTokenTable.update({ AccessTokenTable.id eq accessToken.identifier.value }, body = {
             it[this.name] = accessToken.name
             it[this.secret] = accessToken.encryptedSecret
             it[this.createdAt] = accessToken.createdAt
             it[this.description] = accessToken.description
             it[this.expiresAt] = accessToken.expiresAt
         })
-        return accessToken
+        return when {
+            updated > 0 || findAccessTokenById(accessToken.identifier) != null -> accessToken.asSuccess()
+            else -> notFoundError("Token not found")
+        }
     }
 
     override fun addPermission(id: AccessTokenIdentifier, permission: AccessTokenPermission) =

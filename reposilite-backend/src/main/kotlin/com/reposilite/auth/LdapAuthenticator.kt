@@ -115,16 +115,16 @@ internal class LdapAuthenticator(
 
     private fun getOrCreateAccessToken(name: String, secret: String): Result<AccessTokenDto, ErrorResponse> {
         val accessToken = accessTokenFacade.getAccessToken(name)
-            ?: accessTokenFacade.createAccessToken(
+            ?: return accessTokenFacade.saveToken(
                 CreateAccessTokenRequest(
                     type = ldapSettings.map { it.userType },
                     name = name,
                     secret = secret
                 )
-            ).accessToken
+            ).map { it.accessToken }
 
         return when {
-            accessToken.isExpired() -> unauthorizedError("Invalid authorization credentials")
+            accessTokenFacade.isExpired(accessToken) -> unauthorizedError("Invalid authorization credentials")
             else -> accessToken.asSuccess()
         }
     }

@@ -21,24 +21,29 @@ import com.reposilite.plugin.Extensions
 import com.reposilite.plugin.api.PluginComponents
 import com.reposilite.token.AccessTokenFacade
 import com.reposilite.token.AccessTokenRepository
+import com.reposilite.token.AccessTokenType.PERSISTENT
 import com.reposilite.token.ExportService
 import com.reposilite.token.infrastructure.InMemoryAccessTokenRepository
 import com.reposilite.token.infrastructure.SqlAccessTokenRepository
 import org.jetbrains.exposed.v1.jdbc.Database
+import java.time.Clock
 
+@OptIn(ExperimentalVersionOverloading::class)
 class AccessTokenComponents(
     private val journalist: Journalist,
     private val database: Database?,
     private val runMigrations: Array<String> = emptyArray(),
-    private val extensions: Extensions = Extensions(journalist)
+    private val extensions: Extensions = Extensions(journalist),
+    @IntroducedAt("3.7.0")
+    private val clock: Clock = Clock.systemDefaultZone()
 ) : PluginComponents {
 
     private fun temporaryRepository(): AccessTokenRepository =
-        InMemoryAccessTokenRepository()
+        InMemoryAccessTokenRepository(clock)
 
     private fun persistentRepository(): AccessTokenRepository =
         when (database) {
-            null -> InMemoryAccessTokenRepository()
+            null -> InMemoryAccessTokenRepository(clock, PERSISTENT)
             else -> SqlAccessTokenRepository(database, journalist, runMigrations)
         }
 
@@ -55,7 +60,8 @@ class AccessTokenComponents(
             temporaryRepository = temporaryRepository,
             persistentRepository = persistentRepository,
             exportService = exportService,
-            pluginExtensions = extensions
+            pluginExtensions = extensions,
+            clock = clock
         )
 
 }

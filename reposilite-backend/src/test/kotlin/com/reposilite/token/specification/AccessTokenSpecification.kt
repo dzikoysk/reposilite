@@ -28,6 +28,7 @@ import com.reposilite.token.api.CreateAccessTokenResponse
 import com.reposilite.token.application.AccessTokenComponents
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import panda.std.ResultAssertions.assertOk
 
 internal abstract class AccessTokenSpecification {
 
@@ -44,10 +45,10 @@ internal abstract class AccessTokenSpecification {
     ).accessTokenFacade()
 
     fun createToken(name: String): CreateAccessTokenResponse =
-        accessTokenFacade.createAccessToken(CreateAccessTokenRequest(TEMPORARY, name))
+        assertOk(accessTokenFacade.saveToken(CreateAccessTokenRequest(TEMPORARY, name)))
 
     fun createToken(name: String, secret: String): AccessTokenDto =
-        accessTokenFacade.createAccessToken(CreateAccessTokenRequest(TEMPORARY, name, secret = secret)).accessToken
+        assertOk(accessTokenFacade.saveToken(CreateAccessTokenRequest(TEMPORARY, name, secret = secret))).accessToken
 
     fun deleteAllTokens() {
         accessTokenFacade.getAccessTokens().forEach { accessTokenFacade.deleteToken(it.identifier) }

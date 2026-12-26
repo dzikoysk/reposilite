@@ -18,12 +18,14 @@ package com.reposilite.auth.application
 
 import com.reposilite.auth.AuthenticationFacade
 import com.reposilite.auth.Authenticator
+import com.reposilite.auth.AuthorizationFacade
 import com.reposilite.auth.BasicAuthenticator
 import com.reposilite.auth.LdapAuthenticator
 import com.reposilite.journalist.Journalist
 import com.reposilite.plugin.api.PluginComponents
 import com.reposilite.status.FailureFacade
 import com.reposilite.token.AccessTokenFacade
+import com.reposilite.user.UserFacade
 import panda.std.reactive.Reference
 import java.util.SortedSet
 
@@ -53,6 +55,9 @@ class AuthenticationComponents(
             basicAuthenticator(),
             ldapAuthenticator()
         )
+
+    internal fun authorizationFacade(users: UserFacade): AuthorizationFacade =
+        AuthorizationFacade(accessTokenFacade, users)
 
     fun authenticationFacade(authenticators: SortedSet<Authenticator> = authenticators()): AuthenticationFacade =
         AuthenticationFacade(

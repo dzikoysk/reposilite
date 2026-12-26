@@ -98,8 +98,8 @@ internal class AccessTokenApiEndpoints(private val accessTokenFacade: AccessToke
                 .filter({ request -> request.routes.all { route -> route.permissions.all { RoutePermission.findRoutePermissionByShortcut(it).isOk }}}) {
                     unknownRouteError()
                 }
-                .map { request ->
-                    accessTokenFacade.createAccessToken(
+                .flatMap { request ->
+                    accessTokenFacade.saveToken(
                         CreateAccessTokenRequest(
                             type = request.type,
                             secret = request.secret,
