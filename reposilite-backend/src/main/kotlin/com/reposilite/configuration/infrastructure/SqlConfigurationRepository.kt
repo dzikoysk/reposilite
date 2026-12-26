@@ -48,6 +48,8 @@ internal class SqlConfigurationRepository(private val database: Database) : Conf
 
     override fun saveConfiguration(name: String, configuration: String) {
         transaction(database) {
+            // Exposed expands bound values, including credentials, before logging statements.
+            val restoreLogger = unregisterInterceptor(defaultLogger)
             if (findSharedConfigurationContent(name) == null) {
                 SettingsTable.insert {
                     it[SettingsTable.name] = name
@@ -59,6 +61,10 @@ internal class SqlConfigurationRepository(private val database: Database) : Conf
                     it[SettingsTable.updateDate] = LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC)
                     it[SettingsTable.content] = configuration
                 })
+            }
+            // A successful save may share an outer transaction. Failed statements must stay unlogged during rollback.
+            if (restoreLogger) {
+                registerInterceptor(defaultLogger)
             }
         }
     }

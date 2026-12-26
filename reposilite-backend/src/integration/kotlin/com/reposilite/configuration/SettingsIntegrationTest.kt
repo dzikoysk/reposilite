@@ -27,7 +27,14 @@ import com.reposilite.configuration.shared.SharedConfigurationFacade
 import com.reposilite.configuration.specification.SettingsIntegrationSpecification
 import com.reposilite.frontend.application.FrontendSettings
 import com.reposilite.javadocs.application.JavadocSettings
+import com.reposilite.journalist.Channel
+import com.reposilite.journalist.backend.InMemoryLogger
+import com.reposilite.journalist.tinylog.TinyLogLogger
+import com.reposilite.journalist.tinylog.TinyLogWriter
 import com.reposilite.maven.application.MavenSettings
+import com.reposilite.maven.application.MirrorCredentials
+import com.reposilite.maven.application.MirroredRepositorySettings
+import com.reposilite.maven.application.RepositorySettings
 import com.reposilite.shared.ErrorResponse
 import com.reposilite.statistics.api.ResolvedRequestsInterval.YEARLY
 import com.reposilite.statistics.application.StatisticsSettings
@@ -38,6 +45,7 @@ import kong.unirest.core.Unirest
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import org.slf4j.LoggerFactory
 
 @ExtendWith(RecommendedLocalSpecificationJunitExtension::class)
 internal class LocalSettingsIntegrationTest : SettingsIntegrationTest()
@@ -161,6 +169,40 @@ internal abstract class SettingsIntegrationTest : SettingsIntegrationSpecificati
             // then: configuration updated succeeded
             assertThat(response.body).isEqualTo(configuration)
         }
+    }
+
+    @Test
+    fun `should not log mirror credentials when settings are saved`() {
+        // given: a subscriber to the bundled Tinylog writer
+        val (permittedName, permittedSecret) = useDefaultManagementToken()
+        val logs = InMemoryLogger()
+        val subscription = TinyLogLogger(Channel.ALL, logs)
+
+        try {
+            // when: mirror credentials are inserted and updated
+            listOf("synthetic-secret-1", "synthetic-secret-2").forEach { password ->
+                val mirror = MirroredRepositorySettings(
+                    reference = "http://localhost/releases",
+                    authorization = MirrorCredentials(login = "synthetic-login", password = password)
+                )
+                val repository = RepositorySettings(id = "mirror", proxied = listOf(mirror))
+                val response = Unirest.put("$base/api/settings/domain/maven")
+                    .basicAuth(permittedName, permittedSecret)
+                    .body(MavenSettings(repositories = listOf(repository)))
+                    .asEmpty()
+
+                assertSuccessResponse(OK, response)
+                assertThat(useFacade<SharedConfigurationFacade>().fetchConfiguration()).contains(password)
+            }
+
+            LoggerFactory.getLogger(javaClass).debug("debug-control")
+        } finally {
+            TinyLogWriter.unsubscribe(subscription.subscriberId)
+        }
+
+        // then: debug entries are captured, but none of them contains the credentials
+        assertThat(logs.contains("debug-control")).isTrue
+        assertThat(logs.contains("synthetic-")).isFalse
     }
 
     @Test
