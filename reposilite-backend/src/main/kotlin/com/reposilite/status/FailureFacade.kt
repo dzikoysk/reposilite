@@ -21,11 +21,16 @@ import com.reposilite.journalist.Journalist
 import com.reposilite.journalist.Logger
 import com.reposilite.plugin.api.Facade
 import com.reposilite.status.api.RecordedFailure
-import java.util.concurrent.ConcurrentHashMap
+
+internal const val MAX_RECORDED_FAILURES = 256
 
 class FailureFacade(private val journalist: Journalist) : Journalist, Facade {
 
-    private val exceptions = ConcurrentHashMap<String, CachedFailure>()
+    private var totalFailures = 0
+    private val exceptions = object : LinkedHashMap<String, CachedFailure>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedFailure>): Boolean =
+            size > MAX_RECORDED_FAILURES
+    }
 
     fun throwException(identifier: String, throwable: Throwable) =
         throwException(identifier, Channel.ERROR, throwable)
@@ -34,38 +39,27 @@ class FailureFacade(private val journalist: Journalist) : Journalist, Facade {
         logger.log(channel, identifier)
         logger.exception(channel, throwable)
 
-        val message = throwable.message.orEmpty()
-        val trace = arrayOf("failure $identifier", exceptionToString(throwable))
-            .joinToString(separator = System.lineSeparator())
-            .trim()
+        val path = identifier.take(1024)
+        val causes = generateSequence(throwable) { it.cause }.take(8).toList()
+        val signature = causes.joinToString(prefix = "$path|${identifier.hashCode()}|", separator = "|") {
+            "${it.javaClass.name}@${it.stackTrace.firstOrNull() ?: "<unknown stacktrace>"}"
+        }
+        val trace = causes.joinToString(separator = System.lineSeparator()) {
+            "  by ${it.javaClass.simpleName}: ${it.message?.take(2048)}${System.lineSeparator()}${stacktraceToList(it)}"
+        }
 
-        exceptions.compute(failureSignature(identifier, throwable)) { _, cachedFailure ->
-            cachedFailure?.copy(
-                occurrences = cachedFailure.occurrences + 1
-            )
+        synchronized(exceptions) {
+            val cached = exceptions[signature]
+            exceptions[signature] = cached?.copy(occurrences = cached.occurrences + 1)
                 ?: CachedFailure(
-                    path = identifier,
+                    path = path,
                     type = throwable.javaClass.simpleName,
-                    message = message,
-                    trace = trace
+                    message = throwable.message.orEmpty().take(2048),
+                    trace = "failure $path${System.lineSeparator()}$trace".trim().take(8192)
                 )
+            totalFailures++
         }
     }
-
-    private fun failureSignature(identifier: String, throwable: Throwable): String =
-        generateSequence(throwable) { it.cause }
-            .joinToString(prefix = "$identifier|", separator = "|") {
-                "${it.javaClass.name}@${it.stackTrace.firstOrNull() ?: "<unknown stacktrace>"}"
-            }
-
-    private fun exceptionToString(throwable: Throwable?): String =
-        throwable?.let {
-            arrayOf(
-                "  by ${throwable.javaClass.simpleName}: ${throwable.message}",
-                stacktraceToList(throwable),
-                exceptionToString(throwable.cause)
-            ).joinToString(separator = System.lineSeparator())
-        } ?: ""
 
     private fun stacktraceToList(throwable: Throwable): String =
         throwable.stackTrace
@@ -75,16 +69,16 @@ class FailureFacade(private val journalist: Journalist) : Journalist, Facade {
             ?: "<unknown stacktrace>"
 
     fun hasFailures() =
-        exceptions.isNotEmpty()
+        synchronized(exceptions) { exceptions.isNotEmpty() }
 
     fun getFailuresCount(): Int =
-        exceptions.values.sumOf { it.occurrences }
+        synchronized(exceptions) { totalFailures }
 
     fun getFailures(): Collection<String> =
         getRecordedFailures().map { it.trace }
 
     fun getRecordedFailures(): Collection<RecordedFailure> =
-        exceptions.values.map { it.toRecordedFailure() }
+        synchronized(exceptions) { exceptions.values.map { it.toRecordedFailure() } }
 
     private data class CachedFailure(
         val path: String,

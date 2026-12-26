@@ -115,9 +115,6 @@ const prettyUptime = (seconds) => {
 const failureText = (failure) =>
   [failure.path, failure.type, failure.message, failure.trace].join(' ')
 
-const totalFailures = computed(() =>
-  failures.value.reduce((total, failure) => total + failure.occurrences, 0))
-
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return failures.value
@@ -187,14 +184,14 @@ const filtered = computed(() => {
             >
               Recorded failures
             </h2>
-            <span class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap"><b class="text-gray-800 dark:text-gray-100 font-semibold tabular-nums">{{ failures.length }}</b> unique</span>
+            <span class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap"><b class="text-gray-800 dark:text-gray-100 font-semibold tabular-nums">{{ failures.length }}</b> retained</span>
             <span
-              v-if="totalFailures !== failures.length"
+              v-if="instanceStatus.failuresCount !== failures.length"
               class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap"
-            ><b class="text-gray-800 dark:text-gray-100 font-semibold tabular-nums">{{ totalFailures }}</b> occurrences</span>
+            ><b class="text-gray-800 dark:text-gray-100 font-semibold tabular-nums">{{ instanceStatus.failuresCount }}</b> since restart</span>
           </div>
           <p class="mt-0.5 truncate text-sm leading-5 text-gray-500 dark:text-gray-400 <md:whitespace-normal <md:overflow-visible">
-            Exception traces captured by this instance since the last restart.
+            Recent exception traces. Older entries may have been evicted.
           </p>
         </div>
         <div class="flex items-center gap-2 w-72 h-9 px-3 rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 <sm:w-full">

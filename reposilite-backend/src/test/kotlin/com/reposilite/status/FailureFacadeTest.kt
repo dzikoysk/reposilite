@@ -66,6 +66,35 @@ internal class FailureFacadeTest : FailureSpecification() {
     }
 
     @Test
+    fun `should bound failure history without losing the total count`() {
+        // when: more unique failures occur than the history can retain
+        repeat(MAX_RECORDED_FAILURES + 1) { index ->
+            failureFacade.throwException("failure-$index", failure("unexpected"))
+        }
+
+        // then: only a bounded sample is retained
+        val paths = failureFacade.getRecordedFailures().map { it.path }
+        assertThat(paths).hasSize(MAX_RECORDED_FAILURES)
+        assertThat(paths).doesNotContain("failure-0").contains("failure-$MAX_RECORDED_FAILURES")
+        assertThat(failureFacade.getFailuresCount()).isEqualTo(MAX_RECORDED_FAILURES + 1)
+    }
+
+    @Test
+    fun `should limit retained diagnostics and distinguish long paths`() {
+        val prefix = "x".repeat(9000)
+        failureFacade.throwException("${prefix}a", failure(prefix))
+        failureFacade.throwException("${prefix}b", failure(prefix))
+
+        val failures = failureFacade.getRecordedFailures()
+        assertThat(failures).hasSize(2)
+        failures.forEach {
+            assertThat(it.path).hasSizeLessThanOrEqualTo(1024)
+            assertThat(it.message).hasSizeLessThanOrEqualTo(2048)
+            assertThat(it.trace).hasSizeLessThanOrEqualTo(8192)
+        }
+    }
+
+    @Test
     fun `should separate failures with different root causes`() {
         // when: the same source and wrapper location fail for different reasons
         failureFacade.throwException(
