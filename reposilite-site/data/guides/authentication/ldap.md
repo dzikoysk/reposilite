@@ -20,6 +20,19 @@ Then, you can configure configuration to your LDAP server.
 |     userFilter     | (&(objectClass=person)(ou=Maven Users))  |                                       LDAP user filter                                       |
 |      userType      |         TEMPORARY or PERSISTENT          |                                     Type of mapped token                                     |
 
+### Upgrading from 3.6.9 or earlier
+
+Earlier versions used the first LDAP password as the local secret for automatically created tokens.
+Changing the password or deleting the account in LDAP does not invalidate that local secret.
+Temporary tokens disappear on restart. Older persistent tokens do not record their origin, so review them against your LDAP provisioning records.
+
+After upgrading all instances, use **Regenerate secret** in the Tokens dashboard for each persistent token created by LDAP.
+For names without spaces, you can also run `token-regenerate <name> --silent` in the Reposilite console.
+This replaces the local secret and preserves routes and permissions. Revoke tokens for former users.
+Review any clients using these tokens before rotating them. Restart other instances sharing the database to clear cached credentials.
+
+Each request authenticated through LDAP now contacts the directory. Allow for the extra load and keep LDAP available during builds. Independently issued local credentials remain valid until rotated, revoked or expired.
+
 `Tip` If you're not familiar with LDAP, 
 you may also try to find some detailed docs about LDAP integration in other open source tools such as e.g. [GitLab Docs / LDAP](https://docs.gitlab.com/ee/administration/auth/ldap/). 
 LDAP integration in Reposilite was highly inspired by existing implementations, 

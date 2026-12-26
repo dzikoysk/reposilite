@@ -357,6 +357,45 @@ internal class LdapAuthenticatorTest : LdapSpecification() {
         }
 
         @Test
+        fun `should always verify the current directory password for provisioned users`() {
+            // given: LDAP provisions a token without a local copy of the password
+            ldapConfiguration.update { it.copy(userType = TEMPORARY) }
+            val credentials = Credentials(ip = "host", name = "Alice Cullen", secret = "user-secret")
+            val token = assertOk(authenticationFacade.authenticateByCredentials(credentials))
+            assertThat(accessTokenFacade.secretMatches(token.identifier, credentials.secret)).isFalse()
+
+            // when: the directory password changes
+            ldapServer.modify(userDn, Modification(REPLACE, "userPassword", "new-secret"))
+
+            // then: only the new password authenticates and the token is preserved
+            assertError(authenticationFacade.authenticateByCredentials(credentials))
+            val current = credentials.copy(secret = "new-secret")
+            assertThat(assertOk(authenticationFacade.authenticateByCredentials(current))).isEqualTo(token)
+            assertError(authenticationFacade.authenticateByCredentials(credentials))
+
+            // when: the directory account is removed
+            ldapServer.delete(userDn)
+
+            // then: a previously successful login cannot be reused
+            assertError(authenticationFacade.authenticateByCredentials(current))
+        }
+
+        @Test
+        fun `should preserve independent local secrets when LDAP membership changes`() {
+            // given: LDAP maps onto a token that already has a local secret
+            val token = createToken("Alice Cullen", "local-secret")
+            val credentials = Credentials(ip = "host", name = token.name, secret = "user-secret")
+            assertThat(assertOk(authenticationFacade.authenticateByCredentials(credentials))).isEqualTo(token)
+
+            // when: the LDAP filter excludes the user
+            ldapConfiguration.update { it.copy(userFilter = "(ou=restricted)") }
+
+            // then: only the independent local credential still works
+            assertError(authenticationFacade.authenticateByCredentials(credentials))
+            assertThat(assertOk(authenticationFacade.authenticateByCredentials(credentials.copy(secret = "local-secret")))).isEqualTo(token)
+        }
+
+        @Test
         fun `should reject incorrect nonempty password`() {
             // when: authentication is requested with an incorrect password
             val authenticationResult = authenticator.authenticate(
