@@ -31,7 +31,7 @@ internal class FailuresCommand(private val failureFacade: FailureFacade) : Repos
         context.append("")
         val failures = failureFacade.getRecordedFailures()
 
-        context.append("List of cached failures: " + "(${failures.size} unique, ${failureFacade.getFailuresCount()} total)")
+        context.append("List of cached failures: " + "(${failures.size} retained, ${failureFacade.getFailuresCount()} since restart)")
         context.append("")
 
         failures

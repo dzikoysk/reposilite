@@ -39,6 +39,7 @@ import javax.naming.Context.SECURITY_AUTHENTICATION
 import javax.naming.Context.SECURITY_CREDENTIALS
 import javax.naming.Context.SECURITY_PRINCIPAL
 import javax.naming.NameNotFoundException
+import javax.naming.NamingException
 import javax.naming.directory.DirContext
 import javax.naming.directory.InitialDirContext
 import javax.naming.directory.InvalidSearchFilterException
@@ -77,7 +78,7 @@ internal class LdapAuthenticator(
                     .map { createUserContext(userDomain, it).isOk }
                     .orElseGet { false }
             }) { unauthorized("Unauthorized LDAP access") }
-            .flatMap { (_, username) -> getOrCreateAccessToken(username, credentials.secret) }
+            .flatMap { (_, username) -> getOrCreateAccessToken(username) }
 
     private fun lookupUser(name: String): Result<Pair<String, String>, ErrorResponse> =
         with(ldapSettings.get()) {
@@ -113,13 +114,12 @@ internal class LdapAuthenticator(
                 .map { (userDomain, username) -> userDomain to username.first() }
         }
 
-    private fun getOrCreateAccessToken(name: String, secret: String): Result<AccessTokenDto, ErrorResponse> {
+    private fun getOrCreateAccessToken(name: String): Result<AccessTokenDto, ErrorResponse> {
         val accessToken = accessTokenFacade.getAccessToken(name)
             ?: accessTokenFacade.createAccessToken(
                 CreateAccessTokenRequest(
                     type = ldapSettings.map { it.userType },
-                    name = name,
-                    secret = secret
+                    name = name
                 )
             ).accessToken
 
@@ -130,7 +130,7 @@ internal class LdapAuthenticator(
     }
 
     private fun createUserContext(user: String, secret: Secret): Result<out DirContext, ErrorResponse> =
-        createDirContext(user = user, password = secret.value)
+        createDirContext(user = user, password = secret.value).peek { it.closeContext() }
 
     private fun createDirContext(user: String, password: String): Result<out DirContext, ErrorResponse> =
         Hashtable<String, String>()
@@ -222,7 +222,17 @@ internal class LdapAuthenticator(
         } catch (exception: Exception) {
             failureFacade.throwException("Unknown LDAP search exception", exception)
             internalServerError(exception.toString())
+        } finally {
+            closeContext()
         }
+
+    private fun DirContext.closeContext() {
+        try {
+            close()
+        } catch (exception: NamingException) {
+            journalist.logger.exception(DEBUG, exception)
+        }
+    }
 
     private fun SearchResult.attributesMap(requestedAttributes: Array<out String>): AttributesMap =
         requestedAttributes.associate { attribute ->

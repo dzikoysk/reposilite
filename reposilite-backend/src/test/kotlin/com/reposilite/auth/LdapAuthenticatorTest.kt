@@ -31,6 +31,7 @@ import com.unboundid.ldap.sdk.BindResult
 import com.unboundid.ldap.sdk.Modification
 import com.unboundid.ldap.sdk.ModificationType.REPLACE
 import com.unboundid.ldap.sdk.ResultCode
+import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
@@ -354,6 +355,56 @@ internal class LdapAuthenticatorTest : LdapSpecification() {
             val accessToken = assertOk(authenticationResult)
             assertThat(accessToken.name).isEqualTo("Alice Cullen")
             assertThat(userBinds.get()).isEqualTo(1)
+        }
+
+        @Test
+        fun `should recheck LDAP credentials when the authentication cache expires`() {
+            // given: LDAP provisions a token without a local copy of the password
+            ldapConfiguration.update { it.copy(userType = TEMPORARY) }
+            val credentials = Credentials(ip = "host", name = "Alice Cullen", secret = "user-secret")
+            val token = assertOk(authenticator.authenticate(credentials))
+            assertThat(accessTokenFacade.secretMatches(token.identifier, credentials.secret)).isFalse()
+
+            // when: the directory password changes after a successful login
+            var elapsed = Duration.ZERO
+            val facade = AuthenticationFacade(
+                journalist = logger,
+                authenticators = sortedSetOf(Authenticator.priorityComparator, BasicAuthenticator(accessTokenFacade), authenticator),
+                accessTokenFacade = accessTokenFacade,
+                ticker = { elapsed.toNanos() }
+            )
+            assertOk(token, facade.authenticateByCredentials(credentials))
+            ldapServer.modify(userDn, Modification(REPLACE, "userPassword", "new-secret"))
+
+            // then: a cache hit does not extend the original deadline
+            elapsed = Duration.ofMinutes(9)
+            assertOk(token, facade.authenticateByCredentials(credentials))
+            elapsed = Duration.ofMinutes(10)
+            assertError(facade.authenticateByCredentials(credentials))
+
+            // when: the user signs in with the new password and is later removed
+            val current = credentials.copy(secret = "new-secret")
+            assertOk(token, facade.authenticateByCredentials(current))
+            ldapServer.delete(userDn)
+
+            // then: the removed account is rejected once the new entry expires
+            elapsed = Duration.ofMinutes(20)
+            assertError(facade.authenticateByCredentials(current))
+        }
+
+        @Test
+        fun `should preserve independent local secrets when LDAP membership changes`() {
+            // given: LDAP maps onto a token that already has a local secret
+            val token = createToken("Alice Cullen", "local-secret")
+            val credentials = Credentials(ip = "host", name = token.name, secret = "user-secret")
+            assertOk(token, authenticator.authenticate(credentials))
+
+            // when: the LDAP filter excludes the user
+            ldapConfiguration.update { it.copy(userFilter = "(ou=restricted)") }
+
+            // then: only the independent local credential still works
+            assertError(authenticationFacade.authenticateByCredentials(credentials))
+            assertThat(assertOk(authenticationFacade.authenticateByCredentials(credentials.copy(secret = "local-secret")))).isEqualTo(token)
         }
 
         @Test
