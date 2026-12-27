@@ -20,16 +20,26 @@ import com.reposilite.journalist.Logger
 import com.reposilite.shared.extensions.uri
 import io.javalin.config.JavalinConfig
 import io.javalin.http.ContentType
+import io.javalin.http.Header.AUTHORIZATION
+import io.javalin.http.Header.CACHE_CONTROL
+import io.javalin.http.Header.CONTENT_ENCODING
 import io.javalin.http.Header.CONTENT_LENGTH
+
+private val encodings = setOf("gzip", "br", "deflate", "zstd", "identity")
+private val cacheDirective = Regex("public|private|no-cache|no-store|must-revalidate|max-age=[0-9]+")
 
 internal fun JavalinConfig.enableDebugRequestLogging(logger: Logger) {
     requestLogger.http { ctx, duration ->
         val route = ctx.endpoints().matchedHttpEndpoint()?.path ?: "<unmatched>"
+        val response = ctx.res()
         val details = listOfNotNull(
-            "${ctx.method()} ${ctx.uri()} returned ${ctx.res().status} in ${duration.toInt()} ms",
+            "${ctx.method()} ${ctx.uri()} returned ${response.status} in ${duration.toInt()} ms",
             "route=$route",
             contentDetails("request", ctx.contentType(), ctx.req().contentLengthLong),
-            contentDetails("response", ctx.res().contentType, ctx.res().getHeader(CONTENT_LENGTH)?.toLongOrNull())
+            contentDetails("response", response.contentType, response.getHeader(CONTENT_LENGTH)?.toLongOrNull()),
+            ctx.header(AUTHORIZATION)?.let { "Authorization=[redacted]" },
+            response.getHeader(CONTENT_ENCODING)?.lowercase()?.takeIf { it in encodings }?.let { "encoding=$it" },
+            response.getHeader(CACHE_CONTROL)?.let { cacheDetails(it) }
         )
         logger.info(details.joinToString(" | "))
     }
@@ -54,4 +64,9 @@ private fun contentDetails(label: String, contentType: String?, length: Long?): 
     val size = length?.takeIf { it >= 0 }?.let { "$it B" }
     val details = listOfNotNull(type, size)
     return if (details.isEmpty()) null else "$label=${details.joinToString(", ")}"
+}
+
+private fun cacheDetails(header: String): String? {
+    val directives = header.split(',').map { it.trim().lowercase() }.filter(cacheDirective::matches)
+    return if (directives.isEmpty()) null else "cache=${directives.joinToString(", ")}"
 }

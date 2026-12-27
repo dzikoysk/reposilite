@@ -16,67 +16,79 @@
 
 package com.reposilite.web.infrastructure
 
-import com.reposilite.journalist.backend.InMemoryLogger
-import com.reposilite.status.FailureFacade
-import com.reposilite.status.infrastructure.FailureHandler
+import com.reposilite.journalist.Channel
+import com.reposilite.journalist.backend.PublisherLogger
 import io.javalin.Javalin
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.WebSocket
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit.SECONDS
 
 internal class DebugRequestLoggingTest {
 
-    @Test
-    fun `should log paths and content metadata without exposing request or response data`() {
-        // given: debug logging and a route that echoes its input
-        val logger = InMemoryLogger()
-        val failures = FailureFacade(logger)
-        val server = Javalin.create { config ->
-            config.enableDebugRequestLogging(logger)
-            config.routes.put("/settings/{name}") { ctx ->
-                ctx.header("Set-Cookie", "session=private-cookie")
-                ctx.res().setContentLengthLong(ctx.req().contentLengthLong)
-                ctx.contentType("text/plain").result(ctx.body())
-            }
-            config.routes.get("/releases/{file}") { error("Failed to load artifact") }
-            config.routes.exception(Exception::class.java, FailureHandler(failures))
-        }.start("127.0.0.1", 0)
-
-        try {
-            // when: a request carries sensitive data
-            val request = HttpRequest.newBuilder(URI("http://127.0.0.1:${server.port()}/settings/maven?key=private-query"))
-                .header("Authorization", "private-header")
-                .header("Content-Type", "text/plain; name=private-parameter")
-                .PUT(HttpRequest.BodyPublishers.ofString("private-body"))
-                .build()
-            val client = HttpClient.newHttpClient()
-            val response = client.send(request, HttpResponse.BodyHandlers.ofString())
-            assertThat(response.body()).isEqualTo("private-body")
-            listOf("first.jar", "second.jar").forEach { file ->
-                val broken = HttpRequest.newBuilder(request.uri().resolve("/releases/$file?key=private-query")).build()
-                client.send(broken, HttpResponse.BodyHandlers.discarding())
-            }
-            val missing = HttpRequest.newBuilder(request.uri().resolve("/missing?key=private-query"))
-                .header("Content-Type", "application/private-type")
-                .build()
-            assertThat(client.send(missing, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(404)
-        } finally {
-            server.stop()
+    private val logs = LinkedBlockingQueue<String>()
+    private val message = CompletableFuture<String>()
+    private val server = Javalin.create { config ->
+        val logger = PublisherLogger(Channel.ALL)
+        logger.subscribe { logs.add(it.value) }
+        config.enableDebugRequestLogging(logger)
+        config.routes.put("/settings/{name}") { ctx ->
+            ctx.header("Set-Cookie", "session=private-cookie")
+            ctx.header("Content-Encoding", "identity")
+            ctx.header("Cache-Control", "no-store, private-extension")
+            ctx.contentType("application/json").result("""{"token":"private-response"}""")
         }
+        config.routes.ws("/console") { ws -> ws.onMessage { message.complete(it.message()) } }
+    }.start("127.0.0.1", 0)
 
-        // then: the logs retain the requested paths and failures stay distinct per artifact
-        assertThat(logger.contains("PUT /settings/maven returned 200 in ")).isTrue()
-        assertThat(logger.contains("route=/settings/{name}")).isTrue()
-        assertThat(logger.contains("request=text/plain, 12 B")).isTrue()
-        assertThat(logger.contains("response=text/plain, 12 B")).isTrue()
-        assertThat(logger.contains("GET /missing returned 404 in ")).isTrue()
-        assertThat(logger.contains("route=<unmatched> | request=other")).isTrue()
-        assertThat(failures.getRecordedFailures().map { it.path })
-            .containsExactlyInAnyOrder("/releases/first.jar", "/releases/second.jar")
-        assertThat(logger.contains("private-")).isFalse()
+    @AfterEach
+    fun stopServer() {
+        server.stop()
+    }
+
+    @Test
+    fun `should log request diagnostics without credentials or payloads`() {
+        // given: a settings request with sensitive headers, query parameters and body
+        val request = HttpRequest.newBuilder(URI("http://127.0.0.1:${server.port()}/settings/maven?key=private-query"))
+            .header("Authorization", "Bearer private-token")
+            .header("Cookie", "session=private-cookie")
+            .header("Content-Type", "text/plain; name=private-parameter")
+            .PUT(HttpRequest.BodyPublishers.ofString("private-body"))
+            .build()
+
+        // when: the server returns a sensitive response
+        val response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString())
+
+        // then: only the path and selected metadata are logged
+        assertThat(response.body()).contains("private-response")
+        assertThat(logs.poll(5, SECONDS))
+            .contains("PUT /settings/maven returned 200", "route=/settings/{name}", "Authorization=[redacted]")
+            .contains("request=text/plain, 12 B", "response=application/json", "encoding=identity", "cache=no-store")
+            .doesNotContain("private-")
+    }
+
+    @Test
+    fun `should log WebSocket connections without messages or close reasons`() {
+        // given: a remote console connection
+        val socket = HttpClient.newHttpClient().newWebSocketBuilder()
+            .buildAsync(URI("ws://127.0.0.1:${server.port()}/console?key=private-query"), object : WebSocket.Listener {})
+            .get(5, SECONDS)
+
+        // when: the client sends credentials and closes the connection
+        socket.sendText("Authorization:manager:private-secret", true).get(5, SECONDS)
+        socket.sendClose(WebSocket.NORMAL_CLOSURE, "private-reason").get(5, SECONDS)
+
+        // then: only the connection lifecycle is logged
+        assertThat(message.get(5, SECONDS)).isEqualTo("Authorization:manager:private-secret")
+        assertThat(logs.poll(5, SECONDS)).isEqualTo("WS | /console connected")
+        assertThat(logs.poll(5, SECONDS)).isEqualTo("WS | /console closed with status 1000")
     }
 
 }

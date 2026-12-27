@@ -140,10 +140,8 @@ defaultFrontend: true
 # It's not recommended to mount Reposilite under custom base path
 # and you should always prioritize subdomain over this option.
 basePath: /
-# Enable debug logging temporarily for troubleshooting. Review logs before sharing.
-# Request paths may contain sensitive data. Delete diagnostic copies when finished.
-# The request logger records routes, status codes, timings, known content types,
-# declared sizes and WebSocket events. It omits raw headers, query strings and payloads.
+# Enable temporarily to diagnose routing, response times, compression and caching.
+# Debug logs include request paths. Review them before sharing and delete diagnostic copies when done.
 debugEnabled: false
 ```
 
