@@ -18,9 +18,12 @@ package com.reposilite.shared.extensions
 
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.statements.api.ExposedConnection
 import org.jetbrains.exposed.v1.jdbc.statements.api.JdbcPreparedStatementApi
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import java.sql.SQLException
 
 fun ExposedConnection<*>.executeQuery(
     query: String,
@@ -36,13 +39,25 @@ fun ExposedConnection<*>.executeQuery(
     }
 }
 
-internal fun JdbcTransaction.withoutSqlLogging(block: () -> Unit) {
-    val restoreLogger = unregisterInterceptor(defaultLogger)
-    block()
+internal fun Database.redactedTransaction(block: JdbcTransaction.() -> Unit) {
+    try {
+        transaction(this) {
+            val restoreLogger = unregisterInterceptor(defaultLogger)
+            block()
 
-    // Restoring in finally would let Exposed log the failed statement after the block throws.
-    if (restoreLogger) {
-        registerInterceptor(defaultLogger)
+            // Restoring in finally would let Exposed log the failed statement after the block throws.
+            if (restoreLogger) {
+                registerInterceptor(defaultLogger)
+            }
+        }
+    } catch (exception: SQLException) {
+        // Both the driver message and the cause can contain bound values.
+        val source = exception.cause ?: exception
+        throw SQLException(
+            "Database transaction failed (${source.javaClass.name}, SQL state: ${exception.sqlState}, code: ${exception.errorCode})",
+            exception.sqlState,
+            exception.errorCode
+        ).also { it.stackTrace = source.stackTrace }
     }
 }
 

@@ -16,6 +16,8 @@
 
 package com.reposilite.configuration.infrastructure
 
+import com.reposilite.journalist.backend.InMemoryLogger
+import com.reposilite.status.FailureFacade
 import org.assertj.core.api.Assertions.assertThat
 import org.jetbrains.exposed.v1.core.DatabaseConfig
 import org.jetbrains.exposed.v1.core.SqlLogger
@@ -72,6 +74,31 @@ internal class SqlConfigurationRepositoryTest {
         // then: Exposed does not log the rejected value during error handling
         assertThat(failure.errorCode).isEqualTo(SQLITE_READONLY.code)
         assertThat(statements.joinToString()).doesNotContain("rejected-secret")
+    }
+
+    @Test
+    fun `should preserve SQL diagnostics without retaining rejected values`(@TempDir directory: Path) {
+        // given: H2 quotes the rejected value when the column is too short
+        val database = Database.connect("jdbc:h2:file:${directory.resolve("settings")}")
+        val repository = SqlConfigurationRepository(database)
+        transaction(database) { exec("ALTER TABLE settings ALTER COLUMN content VARCHAR(4)") }
+        val logger = InMemoryLogger()
+        val failures = FailureFacade(logger)
+
+        // when: the repository rejects the write and the failure is recorded
+        val error = assertThrows<SQLException> {
+            repository.saveConfiguration("shared", "private-value")
+        }
+        failures.throwException("settings", error)
+
+        // then: the driver location and codes survive without the rejected values
+        assertThat(error.sqlState).isEqualTo("22001")
+        assertThat(error.errorCode).isEqualTo(22001)
+        assertThat(error.cause).isNull()
+        assertThat(error.stackTrace.first().className).startsWith("org.h2.")
+        assertThat(logger.contains("22001")).isTrue()
+        assertThat(logger.contains("private-")).isFalse()
+        assertThat(failures.getFailures().single()).contains("22001").doesNotContain("private-")
     }
 
 }

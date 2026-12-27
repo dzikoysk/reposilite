@@ -17,7 +17,7 @@
 package com.reposilite.configuration.infrastructure
 
 import com.reposilite.configuration.ConfigurationRepository
-import com.reposilite.shared.extensions.withoutSqlLogging
+import com.reposilite.shared.extensions.redactedTransaction
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.javatime.datetime
@@ -27,7 +27,6 @@ import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
-import java.sql.SQLException
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -49,34 +48,18 @@ internal class SqlConfigurationRepository(private val database: Database) : Conf
     }
 
     override fun saveConfiguration(name: String, configuration: String) {
-        try {
-            writeConfiguration(name, configuration)
-        } catch (exception: SQLException) {
-            // Both the driver message and the cause can contain the entire configuration.
-            val source = exception.cause ?: exception
-            throw SQLException(
-                "Cannot save configuration (${source.javaClass.name}, SQL state: ${exception.sqlState}, code: ${exception.errorCode})",
-                exception.sqlState,
-                exception.errorCode
-            ).also { it.stackTrace = source.stackTrace }
-        }
-    }
-
-    private fun writeConfiguration(name: String, configuration: String) {
-        transaction(database) {
-            withoutSqlLogging {
-                if (findSharedConfigurationContent(name) == null) {
-                    SettingsTable.insert {
-                        it[SettingsTable.name] = name
-                        it[SettingsTable.updateDate] = LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC)
-                        it[SettingsTable.content] = configuration
-                    }
-                } else {
-                    SettingsTable.update(where = { SettingsTable.name eq name }, body = {
-                        it[SettingsTable.updateDate] = LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC)
-                        it[SettingsTable.content] = configuration
-                    })
+        database.redactedTransaction {
+            if (findSharedConfigurationContent(name) == null) {
+                SettingsTable.insert {
+                    it[SettingsTable.name] = name
+                    it[SettingsTable.updateDate] = LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC)
+                    it[SettingsTable.content] = configuration
                 }
+            } else {
+                SettingsTable.update(where = { SettingsTable.name eq name }, body = {
+                    it[SettingsTable.updateDate] = LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC)
+                    it[SettingsTable.content] = configuration
+                })
             }
         }
     }
