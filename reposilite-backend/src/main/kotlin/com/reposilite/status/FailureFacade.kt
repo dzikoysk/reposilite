@@ -16,56 +16,50 @@
 
 package com.reposilite.status
 
+import com.github.benmanes.caffeine.cache.Caffeine
 import com.reposilite.journalist.Channel
 import com.reposilite.journalist.Journalist
 import com.reposilite.journalist.Logger
 import com.reposilite.plugin.api.Facade
 import com.reposilite.status.api.RecordedFailure
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+internal const val MAX_RECORDED_FAILURES = 256
 
 class FailureFacade(private val journalist: Journalist) : Journalist, Facade {
 
-    private val exceptions = ConcurrentHashMap<String, CachedFailure>()
+    private val totalFailures = AtomicInteger()
+    private val exceptions = Caffeine.newBuilder()
+        .maximumSize(MAX_RECORDED_FAILURES.toLong())
+        .executor(Runnable::run)
+        .build<String, RecordedFailure>()
+        .asMap()
 
-    fun throwException(identifier: String, throwable: Throwable) =
-        throwException(identifier, Channel.ERROR, throwable)
+    fun throwException(identifier: String, throwable: Throwable) {
+        logger.log(Channel.ERROR, identifier)
+        logger.exception(Channel.ERROR, throwable)
 
-    private fun throwException(identifier: String, channel: Channel, throwable: Throwable) {
-        logger.log(channel, identifier)
-        logger.exception(channel, throwable)
+        val path = identifier.take(1024)
+        val causes = generateSequence(throwable) { it.cause }.take(8).toList()
+        val signature = causes.joinToString(prefix = "$path|${identifier.hashCode()}|", separator = "|") {
+            "${it.javaClass.name}@${it.stackTrace.firstOrNull() ?: "<unknown stacktrace>"}"
+        }
+        val trace = causes.joinToString(separator = System.lineSeparator()) {
+            "  by ${it.javaClass.simpleName}: ${it.message?.take(2048)}${System.lineSeparator()}${stacktraceToList(it)}"
+        }
 
-        val message = throwable.message.orEmpty()
-        val trace = arrayOf("failure $identifier", exceptionToString(throwable))
-            .joinToString(separator = System.lineSeparator())
-            .trim()
-
-        exceptions.compute(failureSignature(identifier, throwable)) { _, cachedFailure ->
-            cachedFailure?.copy(
-                occurrences = cachedFailure.occurrences + 1
-            )
-                ?: CachedFailure(
-                    path = identifier,
+        exceptions.compute(signature) { _, cached ->
+            cached?.copy(occurrences = cached.occurrences + 1)
+                ?: RecordedFailure(
+                    path = path,
                     type = throwable.javaClass.simpleName,
-                    message = message,
-                    trace = trace
+                    message = throwable.message.orEmpty().take(2048),
+                    trace = "failure $path${System.lineSeparator()}$trace".trim().take(8192),
+                    occurrences = 1
                 )
         }
+        totalFailures.incrementAndGet()
     }
-
-    private fun failureSignature(identifier: String, throwable: Throwable): String =
-        generateSequence(throwable) { it.cause }
-            .joinToString(prefix = "$identifier|", separator = "|") {
-                "${it.javaClass.name}@${it.stackTrace.firstOrNull() ?: "<unknown stacktrace>"}"
-            }
-
-    private fun exceptionToString(throwable: Throwable?): String =
-        throwable?.let {
-            arrayOf(
-                "  by ${throwable.javaClass.simpleName}: ${throwable.message}",
-                stacktraceToList(throwable),
-                exceptionToString(throwable.cause)
-            ).joinToString(separator = System.lineSeparator())
-        } ?: ""
 
     private fun stacktraceToList(throwable: Throwable): String =
         throwable.stackTrace
@@ -78,32 +72,13 @@ class FailureFacade(private val journalist: Journalist) : Journalist, Facade {
         exceptions.isNotEmpty()
 
     fun getFailuresCount(): Int =
-        exceptions.values.sumOf { it.occurrences }
+        totalFailures.get()
 
     fun getFailures(): Collection<String> =
         getRecordedFailures().map { it.trace }
 
     fun getRecordedFailures(): Collection<RecordedFailure> =
-        exceptions.values.map { it.toRecordedFailure() }
-
-    private data class CachedFailure(
-        val path: String,
-        val type: String,
-        val message: String,
-        val trace: String,
-        val occurrences: Int = 1
-    ) {
-
-        fun toRecordedFailure(): RecordedFailure =
-            RecordedFailure(
-                path = path,
-                type = type,
-                message = message,
-                trace = trace,
-                occurrences = occurrences
-            )
-
-    }
+        exceptions.values.toList()
 
     override fun getLogger(): Logger =
         journalist.logger

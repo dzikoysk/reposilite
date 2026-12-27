@@ -36,7 +36,11 @@ fun extractFromHeader(authorizationHeader: String?): Result<BasicAuthCredentials
 }
 
 fun extractFromBase64(basicCredentials: String): Result<BasicAuthCredentials, ErrorResponse> =
-    extractFromString(Base64.getDecoder().decode(basicCredentials).decodeToString())
+    try {
+        extractFromString(Base64.getDecoder().decode(basicCredentials).decodeToString())
+    } catch (_: IllegalArgumentException) {
+        unauthorizedError("Invalid authorization credentials format")
+    }
 
 fun extractFromString(credentials: String): Result<BasicAuthCredentials, ErrorResponse> =
     credentials
