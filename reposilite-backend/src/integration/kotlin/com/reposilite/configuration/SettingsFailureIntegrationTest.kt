@@ -23,15 +23,9 @@ import com.reposilite.journalist.Channel
 import com.reposilite.journalist.backend.InMemoryLogger
 import com.reposilite.journalist.tinylog.TinyLogLogger
 import com.reposilite.journalist.tinylog.TinyLogWriter
-import com.reposilite.maven.application.MavenSettings
-import com.reposilite.maven.application.MirrorCredentials
-import com.reposilite.maven.application.MirroredRepositorySettings
-import com.reposilite.maven.application.RepositorySettings
 import com.reposilite.status.FailureFacade
 import io.javalin.http.HttpStatus.INTERNAL_SERVER_ERROR
 import io.javalin.http.HttpStatus.OK
-import kong.unirest.core.HttpResponse
-import kong.unirest.core.Unirest
 import org.assertj.core.api.Assertions.assertThat
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.junit.jupiter.api.Test
@@ -83,20 +77,6 @@ internal class SettingsFailureIntegrationTest : SettingsIntegrationSpecification
         } finally {
             TinyLogWriter.unsubscribe(subscription.subscriberId)
         }
-    }
-
-    private fun saveMirrorCredentials(password: String): HttpResponse<String> {
-        val (name, secret) = useDefaultManagementToken()
-        val mirror = MirroredRepositorySettings(
-            reference = "http://localhost/releases",
-            authorization = MirrorCredentials(login = "synthetic-login", password = password)
-        )
-
-        val repository = RepositorySettings(id = "mirror", proxied = listOf(mirror))
-        return Unirest.put("$base/api/settings/domain/maven")
-            .basicAuth(name, secret)
-            .body(MavenSettings(repositories = listOf(repository)))
-            .asString()
     }
 
 }

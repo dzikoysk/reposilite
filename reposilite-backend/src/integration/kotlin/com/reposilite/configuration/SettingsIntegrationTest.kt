@@ -32,9 +32,6 @@ import com.reposilite.journalist.backend.InMemoryLogger
 import com.reposilite.journalist.tinylog.TinyLogLogger
 import com.reposilite.journalist.tinylog.TinyLogWriter
 import com.reposilite.maven.application.MavenSettings
-import com.reposilite.maven.application.MirrorCredentials
-import com.reposilite.maven.application.MirroredRepositorySettings
-import com.reposilite.maven.application.RepositorySettings
 import com.reposilite.shared.ErrorResponse
 import com.reposilite.statistics.api.ResolvedRequestsInterval.YEARLY
 import com.reposilite.statistics.application.StatisticsSettings
@@ -174,24 +171,13 @@ internal abstract class SettingsIntegrationTest : SettingsIntegrationSpecificati
     @Test
     fun `should not log mirror credentials when settings are saved`() {
         // given: a subscriber to the bundled Tinylog writer
-        val (permittedName, permittedSecret) = useDefaultManagementToken()
         val logs = InMemoryLogger()
         val subscription = TinyLogLogger(Channel.ALL, logs)
 
         try {
             // when: mirror credentials are inserted and updated
             listOf("synthetic-secret-1", "synthetic-secret-2").forEach { password ->
-                val mirror = MirroredRepositorySettings(
-                    reference = "http://localhost/releases",
-                    authorization = MirrorCredentials(login = "synthetic-login", password = password)
-                )
-                val repository = RepositorySettings(id = "mirror", proxied = listOf(mirror))
-                val response = Unirest.put("$base/api/settings/domain/maven")
-                    .basicAuth(permittedName, permittedSecret)
-                    .body(MavenSettings(repositories = listOf(repository)))
-                    .asEmpty()
-
-                assertSuccessResponse(OK, response)
+                assertSuccessResponse(OK, saveMirrorCredentials(password))
                 assertThat(useFacade<SharedConfigurationFacade>().fetchConfiguration()).contains(password)
             }
 
