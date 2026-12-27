@@ -202,7 +202,7 @@ internal object JavalinConfiguration {
 
     private fun configureDebug(journalist: Journalist, localConfiguration: LocalConfiguration, config: JavalinConfig) {
         if (localConfiguration.debugEnabled.get()) {
-            journalist.logger.info("Debug enabled")
+            journalist.logger.warn("Debug logging enabled. Request paths may contain sensitive data. Review logs before sharing.")
             config.enableDebugRequestLogging(journalist.logger)
         }
     }

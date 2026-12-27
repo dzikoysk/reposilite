@@ -19,10 +19,19 @@ package com.reposilite.web.infrastructure
 import com.reposilite.journalist.Logger
 import com.reposilite.shared.extensions.uri
 import io.javalin.config.JavalinConfig
+import io.javalin.http.ContentType
+import io.javalin.http.Header.CONTENT_LENGTH
 
 internal fun JavalinConfig.enableDebugRequestLogging(logger: Logger) {
     requestLogger.http { ctx, duration ->
-        logger.info("${ctx.method()} ${ctx.uri()} returned ${ctx.res().status} in ${duration.toInt()} ms")
+        val route = ctx.endpoints().matchedHttpEndpoint()?.path ?: "<unmatched>"
+        val details = listOfNotNull(
+            "${ctx.method()} ${ctx.uri()} returned ${ctx.res().status} in ${duration.toInt()} ms",
+            "route=$route",
+            contentDetails("request", ctx.contentType(), ctx.req().contentLengthLong),
+            contentDetails("response", ctx.res().contentType, ctx.res().getHeader(CONTENT_LENGTH)?.toLongOrNull())
+        )
+        logger.info(details.joinToString(" | "))
     }
 
     requestLogger.ws { ws ->
@@ -33,4 +42,16 @@ internal fun JavalinConfig.enableDebugRequestLogging(logger: Logger) {
             logger.info("WS | ${ctx.endpoint().path} failed with $error")
         }
     }
+}
+
+private fun contentDetails(label: String, contentType: String?, length: Long?): String? {
+    // Only log recognized media types. Parameters can contain user input.
+    val type = when (val mime = contentType?.substringBefore(';')?.trim()?.lowercase()) {
+        null -> null
+        "application/x-www-form-urlencoded" -> mime
+        else -> ContentType.contentType(mime)?.mimeType ?: "other"
+    }
+    val size = length?.takeIf { it >= 0 }?.let { "$it B" }
+    val details = listOfNotNull(type, size)
+    return if (details.isEmpty()) null else "$label=${details.joinToString(", ")}"
 }

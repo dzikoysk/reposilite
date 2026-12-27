@@ -144,7 +144,7 @@ class LocalConfiguration : Facade {
 
     /* Others */
 
-    @Description("# Debug mode")
+    @Description("# Enable debug logging temporarily for troubleshooting. Review logs before sharing.")
     val debugEnabled = reference(false)
 
 }

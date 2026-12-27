@@ -49,6 +49,8 @@ internal class DebugRequestLoggingIntegrationTest : DebugRequestLoggingIntegrati
         awaitLog("PUT /api/settings/domain/maven from ")
         awaitLog("PUT /api/settings/domain/maven returned 200")
         awaitLog("GET /api/settings/domain/maven returned 200")
+        awaitLog("route=/api/settings/domain/{name}")
+        awaitLog("response=application/json")
         assertNotLogged(SYNTHETIC_SECRET, "synthetic-login", secret, basicCredentials(name, secret))
     }
 
@@ -68,6 +70,7 @@ internal class DebugRequestLoggingIntegrationTest : DebugRequestLoggingIntegrati
         awaitLog("POST /api/restricted from ")
         awaitLog("ERR RESULT | POST /api/restricted errored with 401")
         awaitLog("POST /api/restricted returned 401")
+        awaitLog("request=application/x-www-form-urlencoded")
         assertNotLogged(SYNTHETIC_SECRET)
     }
 
