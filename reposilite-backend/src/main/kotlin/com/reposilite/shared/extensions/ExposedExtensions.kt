@@ -18,6 +18,7 @@ package com.reposilite.shared.extensions
 
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.statements.api.ExposedConnection
 import org.jetbrains.exposed.v1.jdbc.statements.api.JdbcPreparedStatementApi
 
@@ -32,6 +33,16 @@ fun ExposedConnection<*>.executeQuery(
         statement.executeUpdate()
     } finally {
         statement?.closeIfPossible()
+    }
+}
+
+internal fun JdbcTransaction.withoutSqlLogging(block: () -> Unit) {
+    val restoreLogger = unregisterInterceptor(defaultLogger)
+    block()
+
+    // Restoring in finally would let Exposed log the failed statement after the block throws.
+    if (restoreLogger) {
+        registerInterceptor(defaultLogger)
     }
 }
 

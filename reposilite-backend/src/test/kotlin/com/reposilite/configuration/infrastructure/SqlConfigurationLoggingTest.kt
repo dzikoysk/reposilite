@@ -21,12 +21,16 @@ import org.jetbrains.exposed.v1.core.DatabaseConfig
 import org.jetbrains.exposed.v1.core.SqlLogger
 import org.jetbrains.exposed.v1.core.Transaction
 import org.jetbrains.exposed.v1.core.statements.StatementContext
+import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.core.statements.expandArgs
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import org.sqlite.SQLiteErrorCode.SQLITE_READONLY
 import java.nio.file.Path
+import java.sql.SQLException
 
 internal class SqlConfigurationLoggingTest {
 
@@ -55,6 +59,19 @@ internal class SqlConfigurationLoggingTest {
         }
         assertThat(statements).isNotEmpty()
         assertThat(statements.joinToString()).doesNotContain("first-secret", "second-secret")
+
+        // when: SQLite rejects a settings update
+        val failure = assertThrows<SQLException> {
+            transaction(database) {
+                maxAttempts = 1
+                exec("PRAGMA query_only = ON", explicitStatementType = StatementType.OTHER)
+                repository.saveConfiguration("shared", "rejected-secret")
+            }
+        }
+
+        // then: Exposed does not log the rejected value during error handling
+        assertThat(failure.errorCode).isEqualTo(SQLITE_READONLY.code)
+        assertThat(statements.joinToString()).doesNotContain("rejected-secret")
     }
 
 }
