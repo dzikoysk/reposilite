@@ -14,12 +14,11 @@
  * limitations under the License.
  */
 
-package com.reposilite.web.application
+package com.reposilite.web.infrastructure
 
 import com.reposilite.journalist.backend.InMemoryLogger
 import com.reposilite.status.FailureFacade
 import com.reposilite.status.infrastructure.FailureHandler
-import com.reposilite.web.infrastructure.enableDebugRequestLogging
 import io.javalin.Javalin
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
@@ -28,7 +27,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 
-internal class DebugLoggingTest {
+internal class DebugRequestLoggingTest {
 
     @Test
     fun `should log the matched route without request or response data`() {

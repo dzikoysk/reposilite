@@ -21,6 +21,7 @@ import com.reposilite.auth.api.Credentials
 import com.reposilite.journalist.Journalist
 import com.reposilite.shared.ContextDsl
 import com.reposilite.shared.extensions.response
+import com.reposilite.shared.extensions.routePattern
 import com.reposilite.shared.extractFromHeader
 import com.reposilite.status.FailureFacade
 import com.reposilite.token.AccessTokenFacade

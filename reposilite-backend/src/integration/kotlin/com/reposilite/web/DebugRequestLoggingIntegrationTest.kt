@@ -19,80 +19,26 @@
 package com.reposilite.web
 
 import com.reposilite.RecommendedLocalSpecificationJunitExtension
-import com.reposilite.ReposiliteParameters
-import com.reposilite.ReposiliteSpecification
-import com.reposilite.configuration.local.LocalConfiguration
-import com.reposilite.configuration.shared.infrastructure.SHARED_CONFIGURATION_FILE
-import com.reposilite.journalist.Channel
-import com.reposilite.maven.application.MavenSettings
-import com.reposilite.maven.application.MirrorCredentials
-import com.reposilite.maven.application.MirroredRepositorySettings
-import com.reposilite.maven.application.RepositorySettings
+import com.reposilite.web.specification.DebugRequestLoggingIntegrationSpecification
 import io.javalin.http.HttpStatus.OK
 import io.javalin.http.HttpStatus.UNAUTHORIZED
 import kong.unirest.core.Unirest
 import org.assertj.core.api.Assertions.assertThat
-import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
-import panda.std.reactive.ReferenceUtils
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.WebSocket
-import java.util.Base64
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionStage
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit.SECONDS
 
 private const val SYNTHETIC_SECRET = "synthetic-debug-secret"
 
 @ExtendWith(RecommendedLocalSpecificationJunitExtension::class)
-internal class DebugRequestLoggingIntegrationTest : ReposiliteSpecification() {
-
-    private val logs = CopyOnWriteArrayList<String>()
-    private var subscription = 0
-
-    override fun overrideParameters(parameters: ReposiliteParameters) {
-        // Isolate request logs from SQL logging.
-        parameters.sharedConfigurationPath = parameters.workingDirectory.resolve(SHARED_CONFIGURATION_FILE)
-        // Use the application logger so subscribers see request logs.
-        parameters.testEnv = false
-        parameters.disableInteractiveConsole = true
-    }
-
-    override fun overrideLocalConfiguration(localConfiguration: LocalConfiguration) {
-        ReferenceUtils.setValue(localConfiguration.debugEnabled, true)
-    }
-
-    @BeforeEach
-    fun collectLogs() {
-        reposilite.journalist.setVisibleThreshold(Channel.ALL)
-        subscription = reposilite.journalist.subscribe { logs.add(it.value) }
-    }
-
-    @AfterEach
-    fun stopCollectingLogs() {
-        reposilite.journalist.unsubscribe(subscription)
-    }
+internal class DebugRequestLoggingIntegrationTest : DebugRequestLoggingIntegrationSpecification() {
 
     @Test
     fun `should not log mirror credentials when settings are saved and fetched`() {
-        // given: maven settings with a mirror that requires credentials
+        // given: a management token
         val (name, secret) = useDefaultManagementToken()
-        val mirror = MirroredRepositorySettings(
-            reference = "http://localhost:1/releases",
-            authorization = MirrorCredentials(login = "synthetic-login", password = SYNTHETIC_SECRET)
-        )
-        val repository = RepositorySettings(id = "mirrored", proxied = listOf(mirror))
-        val settings = MavenSettings(repositories = listOf(repository))
 
         // when: settings are saved and fetched
-        val updateResponse = Unirest.put("$base/api/settings/domain/maven")
-            .basicAuth(name, secret)
-            .body(settings)
-            .asEmpty()
+        val updateResponse = saveMirrorCredentials(SYNTHETIC_SECRET)
         val fetchResponse = Unirest.get("$base/api/settings/domain/maven")
             .basicAuth(name, secret)
             .asString()
@@ -125,55 +71,17 @@ internal class DebugRequestLoggingIntegrationTest : ReposiliteSpecification() {
     }
 
     @Test
-    fun `should not log websocket messages and close reasons`() {
-        // given: a remote console client
+    fun `should not log WebSocket messages and close reasons`() {
+        // given: a management token for the remote console
         val (name, secret) = useDefaultManagementToken()
-        val authenticated = CompletableFuture<Unit>()
-        val webSocket = HttpClient.newHttpClient()
-            .newWebSocketBuilder()
-            .buildAsync(
-                URI("ws://localhost:${reposilite.parameters.port}/api/console/sock?token=$SYNTHETIC_SECRET-query"),
-                object : WebSocket.Listener {
-                    override fun onText(webSocket: WebSocket, data: CharSequence, last: Boolean): CompletionStage<*>? {
-                        authenticated.complete(Unit)
-                        return super.onText(webSocket, data, last)
-                    }
-                }
-            )
-            .get(5, SECONDS)
 
-        try {
-            // when: the client authenticates and closes the connection
-            webSocket.sendText("Authorization:$name:$secret", true).get(5, SECONDS)
-            authenticated.get(5, SECONDS)
-            webSocket.sendClose(WebSocket.NORMAL_CLOSURE, "$SYNTHETIC_SECRET-reason").get(5, SECONDS)
+        // when: the client authenticates and closes the connection
+        authenticateAndCloseConsole(name, secret, queryToken = "$SYNTHETIC_SECRET-query", closeReason = "$SYNTHETIC_SECRET-reason")
 
-            // then: only the connection lifecycle is logged
-            awaitLog("WS | /api/console/sock connected")
-            awaitLog("WS | /api/console/sock closed with status 1000")
-            assertNotLogged(SYNTHETIC_SECRET, secret)
-        } finally {
-            webSocket.abort()
-        }
-    }
-
-    private fun basicCredentials(name: String, secret: String): String =
-        Base64.getEncoder().encodeToString("$name:$secret".toByteArray())
-
-    // The response can arrive before Javalin logs it.
-    private fun awaitLog(vararg fragments: String) {
-        val deadline = System.nanoTime() + SECONDS.toNanos(5)
-
-        while (logs.none { log -> fragments.all { it in log } }) {
-            assertThat(System.nanoTime())
-                .describedAs("Missing log entry with ${fragments.toList()}")
-                .isLessThan(deadline)
-            Thread.sleep(10)
-        }
-    }
-
-    private fun assertNotLogged(vararg values: String) {
-        assertThat(logs).isNotEmpty.allSatisfy { assertThat(it).doesNotContain(*values) }
+        // then: only the connection lifecycle is logged
+        awaitLog("WS | /api/console/sock connected")
+        awaitLog("WS | /api/console/sock closed with status 1000")
+        assertNotLogged(SYNTHETIC_SECRET, secret)
     }
 
 }

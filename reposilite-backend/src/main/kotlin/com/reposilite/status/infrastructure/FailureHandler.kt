@@ -15,8 +15,8 @@
  */
 package com.reposilite.status.infrastructure
 
+import com.reposilite.shared.extensions.routePattern
 import com.reposilite.status.FailureFacade
-import com.reposilite.web.infrastructure.routePattern
 import io.javalin.http.Context
 import io.javalin.http.ExceptionHandler
 

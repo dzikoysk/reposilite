@@ -16,6 +16,7 @@
 
 package com.reposilite.web.infrastructure
 
+import com.reposilite.shared.extensions.routePattern
 import com.reposilite.web.api.ReposiliteRoute
 import com.reposilite.web.api.ReposiliteRoutes
 import io.javalin.community.routing.Route.AFTER

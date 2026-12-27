@@ -17,12 +17,8 @@
 package com.reposilite.web.infrastructure
 
 import com.reposilite.journalist.Logger
+import com.reposilite.shared.extensions.routePattern
 import io.javalin.config.JavalinConfig
-import io.javalin.http.Context
-
-// The concrete path can contain credentials even when there is no matching route.
-internal fun Context.routePattern(): String =
-    endpoints().matchedHttpEndpoint()?.path ?: "<unmatched>"
 
 internal fun JavalinConfig.enableDebugRequestLogging(logger: Logger) {
     requestLogger.http { ctx, duration ->
