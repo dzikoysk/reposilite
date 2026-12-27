@@ -95,15 +95,10 @@ class AuthenticationFacade(
                     .map { authenticator ->
                         authenticator
                             .authenticate(credentials)
-                            .peek {
-                                // Only the directory knows when an LDAP credential or membership changes.
-                                if (authenticator !is LdapAuthenticator) {
-                                    cache.put(credentials, it)
-                                }
-                            }
                             .onError { logger.debug("${credentials.name}@${credentials.ip} failed to authenticate with ${authenticator.realm()} realm due to $it") }
                     }
                     .firstOrNull { it.isOk }
+                    ?.peek { cache.put(credentials, it) }
                 ?: unauthorizedError("Invalid authorization credentials")
 
         trackBruteForceAttempt(ip = credentials.ip, success = result.isOk)

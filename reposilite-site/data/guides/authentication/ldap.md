@@ -31,7 +31,8 @@ For names without spaces, you can also run `token-regenerate <name> --silent` in
 This replaces the local secret and preserves routes and permissions. Revoke tokens for former users.
 Review any clients using these tokens before rotating them. Restart other instances sharing the database to clear cached credentials.
 
-Each request authenticated through LDAP now contacts the directory. Allow for the extra load and keep LDAP available during builds. Independently issued local credentials remain valid until rotated, revoked or expired.
+Reposilite caches successful logins for up to 10 minutes. After a password change, account removal or group membership change in LDAP, cached credentials may still work from the same IP address until the entry expires. Repeated requests do not extend that window.
+Independently issued local credentials remain valid until rotated, revoked or expired.
 
 `Tip` If you're not familiar with LDAP, 
 you may also try to find some detailed docs about LDAP integration in other open source tools such as e.g. [GitLab Docs / LDAP](https://docs.gitlab.com/ee/administration/auth/ldap/). 
