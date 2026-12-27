@@ -32,7 +32,7 @@ import org.sqlite.SQLiteErrorCode.SQLITE_READONLY
 import java.nio.file.Path
 import java.sql.SQLException
 
-internal class SqlConfigurationLoggingTest {
+internal class SqlConfigurationRepositoryTest {
 
     @Test
     fun `should exclude settings writes from expanded SQL logs`(@TempDir directory: Path) {
