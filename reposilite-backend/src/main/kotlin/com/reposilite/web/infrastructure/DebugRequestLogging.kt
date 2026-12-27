@@ -17,12 +17,12 @@
 package com.reposilite.web.infrastructure
 
 import com.reposilite.journalist.Logger
-import com.reposilite.shared.extensions.routePattern
+import com.reposilite.shared.extensions.uri
 import io.javalin.config.JavalinConfig
 
 internal fun JavalinConfig.enableDebugRequestLogging(logger: Logger) {
     requestLogger.http { ctx, duration ->
-        logger.info("${ctx.method()} ${ctx.routePattern()} returned ${ctx.res().status} in ${duration.toInt()} ms")
+        logger.info("${ctx.method()} ${ctx.uri()} returned ${ctx.res().status} in ${duration.toInt()} ms")
     }
 
     requestLogger.ws { ws ->

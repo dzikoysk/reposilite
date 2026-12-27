@@ -170,10 +170,6 @@ fun Context.lastModified(time: Instant): Context =
 fun Context.uri(): String =
     path()
 
-// The concrete path can contain credentials even when there is no matching route.
-internal fun Context.routePattern(): String =
-    endpoints().matchedHttpEndpoint()?.path ?: "<unmatched>"
-
 fun Context.error(error: ErrorResponse): Context =
     error(error.status, error)
 

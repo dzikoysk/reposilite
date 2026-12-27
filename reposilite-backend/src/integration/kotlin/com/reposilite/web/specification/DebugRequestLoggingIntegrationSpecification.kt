@@ -89,12 +89,12 @@ internal abstract class DebugRequestLoggingIntegrationSpecification : SettingsIn
         Base64.getEncoder().encodeToString("$name:$secret".toByteArray())
 
     // The response can arrive before Javalin logs it.
-    protected fun awaitLog(vararg fragments: String) {
+    protected fun awaitLog(fragment: String) {
         val deadline = System.nanoTime() + SECONDS.toNanos(5)
 
-        while (logs.none { log -> fragments.all { it in log } }) {
+        while (logs.none { fragment in it }) {
             assertThat(System.nanoTime())
-                .describedAs("Missing log entry with ${fragments.toList()}")
+                .describedAs("Missing log entry with $fragment")
                 .isLessThan(deadline)
             Thread.sleep(10)
         }

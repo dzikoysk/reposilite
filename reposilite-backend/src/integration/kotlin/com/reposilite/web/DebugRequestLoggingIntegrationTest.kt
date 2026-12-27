@@ -43,19 +43,19 @@ internal class DebugRequestLoggingIntegrationTest : DebugRequestLoggingIntegrati
             .basicAuth(name, secret)
             .asString()
 
-        // then: only the route template is logged for both requests
+        // then: the request paths are logged without credentials
         assertSuccessResponse(OK, updateResponse)
         assertSuccessResponse(OK, fetchResponse) { assertThat(it).contains(SYNTHETIC_SECRET) }
-        awaitLog("PUT /api/settings/domain/{name} from ")
-        awaitLog("PUT /api/settings/domain/{name} returned 200")
-        awaitLog("GET /api/settings/domain/{name} returned 200")
-        assertNotLogged("/api/settings/domain/maven", SYNTHETIC_SECRET, "synthetic-login", secret, basicCredentials(name, secret))
+        awaitLog("PUT /api/settings/domain/maven from ")
+        awaitLog("PUT /api/settings/domain/maven returned 200")
+        awaitLog("GET /api/settings/domain/maven returned 200")
+        assertNotLogged(SYNTHETIC_SECRET, "synthetic-login", secret, basicCredentials(name, secret))
     }
 
     @Test
-    fun `should omit request data when authorization fails`() {
+    fun `should omit credentials when authorization fails`() {
         // when: a rejected request carries credentials
-        val response = Unirest.post("$base/api/$SYNTHETIC_SECRET-path")
+        val response = Unirest.post("$base/api/restricted")
             .header("Authorization", "Bearer $SYNTHETIC_SECRET-authorization")
             .header("X-Synthetic", "$SYNTHETIC_SECRET-header")
             .header("Cookie", "session=$SYNTHETIC_SECRET-cookie")
@@ -63,10 +63,11 @@ internal class DebugRequestLoggingIntegrationTest : DebugRequestLoggingIntegrati
             .field("password", "$SYNTHETIC_SECRET-form")
             .asEmpty()
 
-        // then: the access, error and request logs omit the supplied values
+        // then: the access, error and request logs keep the path without credentials
         assertErrorResponse(UNAUTHORIZED, response)
-        awaitLog("ERR RESULT | POST ", "errored with 401")
-        awaitLog("POST ", " returned 401")
+        awaitLog("POST /api/restricted from ")
+        awaitLog("ERR RESULT | POST /api/restricted errored with 401")
+        awaitLog("POST /api/restricted returned 401")
         assertNotLogged(SYNTHETIC_SECRET)
     }
 

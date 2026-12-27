@@ -15,7 +15,6 @@
  */
 package com.reposilite.status.infrastructure
 
-import com.reposilite.shared.extensions.routePattern
 import com.reposilite.status.FailureFacade
 import io.javalin.http.Context
 import io.javalin.http.ExceptionHandler
@@ -24,7 +23,7 @@ internal class FailureHandler(private val failureFacade: FailureFacade) : Except
 
     override fun handle(exception: Exception, context: Context) =
         failureFacade.throwException(
-            runCatching { context.routePattern() }.getOrDefault("<unavailable request>"),
+            runCatching { context.req().requestURI }.getOrDefault("<unavailable request>"),
             exception
         )
 

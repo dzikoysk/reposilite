@@ -30,38 +30,41 @@ import java.net.http.HttpResponse
 internal class DebugRequestLoggingTest {
 
     @Test
-    fun `should log the matched route without request or response data`() {
+    fun `should log request paths without headers, query strings or bodies`() {
         // given: debug logging and a route that echoes its input
         val logger = InMemoryLogger()
         val failures = FailureFacade(logger)
         val server = Javalin.create { config ->
             config.enableDebugRequestLogging(logger)
             config.routes.put("/settings/{name}") { ctx -> ctx.result(ctx.body()) }
-            config.routes.get("/broken/{name}") { error("Failed to load settings") }
+            config.routes.get("/releases/{file}") { error("Failed to load artifact") }
             config.routes.exception(Exception::class.java, FailureHandler(failures))
         }.start("127.0.0.1", 0)
 
         try {
             // when: a request carries sensitive data
-            val request = HttpRequest.newBuilder(URI("http://127.0.0.1:${server.port()}/settings/private-name?key=private-query"))
+            val request = HttpRequest.newBuilder(URI("http://127.0.0.1:${server.port()}/settings/maven?key=private-query"))
                 .header("Authorization", "private-header")
                 .PUT(HttpRequest.BodyPublishers.ofString("private-body"))
                 .build()
             val client = HttpClient.newHttpClient()
             val response = client.send(request, HttpResponse.BodyHandlers.ofString())
             assertThat(response.body()).isEqualTo("private-body")
-            val broken = HttpRequest.newBuilder(request.uri().resolve("/broken/private-name")).build()
-            client.send(broken, HttpResponse.BodyHandlers.discarding())
-            val missing = HttpRequest.newBuilder(request.uri().resolve("/private-missing")).build()
+            listOf("first.jar", "second.jar").forEach { file ->
+                val broken = HttpRequest.newBuilder(request.uri().resolve("/releases/$file?key=private-query")).build()
+                client.send(broken, HttpResponse.BodyHandlers.discarding())
+            }
+            val missing = HttpRequest.newBuilder(request.uri().resolve("/missing?key=private-query")).build()
             assertThat(client.send(missing, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(404)
         } finally {
             server.stop()
         }
 
-        // then: only the route template, status and timing are recorded
-        assertThat(logger.contains("PUT /settings/{name} returned 200 in ")).isTrue()
-        assertThat(logger.contains("GET <unmatched> returned 404 in ")).isTrue()
-        assertThat(failures.getRecordedFailures().single().path).isEqualTo("/broken/{name}")
+        // then: the logs retain the requested paths and failures stay distinct per artifact
+        assertThat(logger.contains("PUT /settings/maven returned 200 in ")).isTrue()
+        assertThat(logger.contains("GET /missing returned 404 in ")).isTrue()
+        assertThat(failures.getRecordedFailures().map { it.path })
+            .containsExactlyInAnyOrder("/releases/first.jar", "/releases/second.jar")
         assertThat(logger.contains("private-")).isFalse()
     }
 

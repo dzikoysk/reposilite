@@ -21,7 +21,7 @@ import com.reposilite.auth.api.Credentials
 import com.reposilite.journalist.Journalist
 import com.reposilite.shared.ContextDsl
 import com.reposilite.shared.extensions.response
-import com.reposilite.shared.extensions.routePattern
+import com.reposilite.shared.extensions.uri
 import com.reposilite.shared.extractFromHeader
 import com.reposilite.status.FailureFacade
 import com.reposilite.token.AccessTokenFacade
@@ -101,7 +101,7 @@ internal fun createReposiliteDslFactory(
 
     fun ContextDsl<Any>.consumeResponse() {
         response?.also { result ->
-            result.onError { journalist.logger.debug("ERR RESULT | ${ctx.method()} ${ctx.routePattern()} errored with ${it.status}") }
+            result.onError { journalist.logger.debug("ERR RESULT | ${ctx.method()} ${ctx.uri()} errored with ${it.status}") }
             ctx.response(result)
         }
     }
@@ -114,7 +114,7 @@ internal fun createReposiliteDslFactory(
                     route.handler(dsl)
                     dsl.consumeResponse()
                 } catch (throwable: Throwable) {
-                    failureFacade.throwException(ctx.routePattern(), throwable)
+                    failureFacade.throwException(ctx.uri(), throwable)
                     ctx.status(INTERNAL_SERVER_ERROR)
                 }
             }
@@ -126,7 +126,7 @@ internal fun createReposiliteDslFactory(
                     exceptionRoute.invoke(dsl, exception)
                     dsl.consumeResponse()
                 } catch (throwable: Throwable) {
-                    failureFacade.throwException(ctx.routePattern(), throwable)
+                    failureFacade.throwException(ctx.uri(), throwable)
                     ctx.status(INTERNAL_SERVER_ERROR)
                 }
             }
