@@ -43,7 +43,7 @@ internal class SettingsFailureIntegrationTest : SettingsIntegrationSpecification
 
     @Test
     fun `should not expose mirror credentials when the database rejects settings`() {
-        // given: an incompatible column makes H2 quote rejected settings in its error
+        // given: we change the column type to force a save failure, which can also happen if the connection drops
         assertSuccessResponse(OK, saveMirrorCredentials("initial-secret"))
         transaction(reposilite.database) {
             exec("UPDATE settings SET content = '0'")
