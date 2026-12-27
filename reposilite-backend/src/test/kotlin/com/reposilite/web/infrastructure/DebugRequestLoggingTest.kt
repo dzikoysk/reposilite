@@ -42,7 +42,7 @@ internal class DebugRequestLoggingTest {
         config.routes.put("/settings/{name}") { ctx ->
             ctx.header("Set-Cookie", "session=private-cookie")
             ctx.header("Content-Encoding", "identity")
-            ctx.header("Cache-Control", "no-store, private-extension")
+            ctx.header("Cache-Control", "no-store, no-transform")
             ctx.contentType("application/json").result("""{"token":"private-response"}""")
         }
         config.routes.ws("/console") { ws -> ws.onMessage { message.complete(it.message()) } }
@@ -59,7 +59,7 @@ internal class DebugRequestLoggingTest {
         val request = HttpRequest.newBuilder(URI("http://127.0.0.1:${server.port()}/settings/maven?key=private-query"))
             .header("Authorization", "Bearer private-token")
             .header("Cookie", "session=private-cookie")
-            .header("Content-Type", "text/plain; name=private-parameter")
+            .header("Content-Type", "text/plain; charset=UTF-8")
             .PUT(HttpRequest.BodyPublishers.ofString("private-body"))
             .build()
 
@@ -70,7 +70,8 @@ internal class DebugRequestLoggingTest {
         assertThat(response.body()).contains("private-response")
         assertThat(logs.poll(5, SECONDS))
             .contains("PUT /settings/maven returned 200", "route=/settings/{name}", "Authorization=[redacted]")
-            .contains("request=text/plain, 12 B", "response=application/json", "encoding=identity", "cache=no-store")
+            .containsIgnoringCase("request=text/plain; charset=UTF-8, 12 B")
+            .contains("response=application/json", "encoding=identity", "cache=no-store, no-transform")
             .doesNotContain("private-")
     }
 

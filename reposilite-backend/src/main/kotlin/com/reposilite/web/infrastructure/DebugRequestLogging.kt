@@ -19,14 +19,10 @@ package com.reposilite.web.infrastructure
 import com.reposilite.journalist.Logger
 import com.reposilite.shared.extensions.uri
 import io.javalin.config.JavalinConfig
-import io.javalin.http.ContentType
 import io.javalin.http.Header.AUTHORIZATION
 import io.javalin.http.Header.CACHE_CONTROL
 import io.javalin.http.Header.CONTENT_ENCODING
 import io.javalin.http.Header.CONTENT_LENGTH
-
-private val encodings = setOf("gzip", "br", "deflate", "zstd", "identity")
-private val cacheDirective = Regex("public|private|no-cache|no-store|must-revalidate|max-age=[0-9]+")
 
 internal fun JavalinConfig.enableDebugRequestLogging(logger: Logger) {
     requestLogger.http { ctx, duration ->
@@ -38,8 +34,8 @@ internal fun JavalinConfig.enableDebugRequestLogging(logger: Logger) {
             contentDetails("request", ctx.contentType(), ctx.req().contentLengthLong),
             contentDetails("response", response.contentType, response.getHeader(CONTENT_LENGTH)?.toLongOrNull()),
             ctx.header(AUTHORIZATION)?.let { "Authorization=[redacted]" },
-            response.getHeader(CONTENT_ENCODING)?.lowercase()?.takeIf { it in encodings }?.let { "encoding=$it" },
-            response.getHeader(CACHE_CONTROL)?.let { cacheDetails(it) }
+            response.getHeader(CONTENT_ENCODING)?.let { "encoding=$it" },
+            response.getHeader(CACHE_CONTROL)?.let { "cache=$it" }
         )
         logger.info(details.joinToString(" | "))
     }
@@ -55,18 +51,7 @@ internal fun JavalinConfig.enableDebugRequestLogging(logger: Logger) {
 }
 
 private fun contentDetails(label: String, contentType: String?, length: Long?): String? {
-    // Only log recognized media types. Parameters can contain user input.
-    val type = when (val mime = contentType?.substringBefore(';')?.trim()?.lowercase()) {
-        null -> null
-        "application/x-www-form-urlencoded" -> mime
-        else -> ContentType.contentType(mime)?.mimeType ?: "other"
-    }
     val size = length?.takeIf { it >= 0 }?.let { "$it B" }
-    val details = listOfNotNull(type, size)
+    val details = listOfNotNull(contentType, size)
     return if (details.isEmpty()) null else "$label=${details.joinToString(", ")}"
-}
-
-private fun cacheDetails(header: String): String? {
-    val directives = header.split(',').map { it.trim().lowercase() }.filter(cacheDirective::matches)
-    return if (directives.isEmpty()) null else "cache=${directives.joinToString(", ")}"
 }
