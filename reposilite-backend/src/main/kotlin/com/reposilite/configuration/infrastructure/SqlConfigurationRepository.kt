@@ -17,6 +17,7 @@
 package com.reposilite.configuration.infrastructure
 
 import com.reposilite.configuration.ConfigurationRepository
+import com.reposilite.shared.extensions.redactedTransaction
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.javatime.datetime
@@ -47,7 +48,7 @@ internal class SqlConfigurationRepository(private val database: Database) : Conf
     }
 
     override fun saveConfiguration(name: String, configuration: String) {
-        transaction(database) {
+        database.redactedTransaction {
             if (findSharedConfigurationContent(name) == null) {
                 SettingsTable.insert {
                     it[SettingsTable.name] = name

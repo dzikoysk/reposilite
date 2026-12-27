@@ -44,7 +44,7 @@ const toggle = (failure) => {
 
 const reportUrl = (entry) => {
   const occurrenceNote = entry.occurrences > 1
-    ? `\nOccurrences since restart: ${entry.occurrences}`
+    ? `\nRecorded occurrences: ${entry.occurrences}`
     : ''
   const trace = entry.trace + occurrenceNote
   const logs = trace.length > MAX_LOG_LENGTH
