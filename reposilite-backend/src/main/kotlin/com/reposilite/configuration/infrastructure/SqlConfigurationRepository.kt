@@ -17,6 +17,7 @@
 package com.reposilite.configuration.infrastructure
 
 import com.reposilite.configuration.ConfigurationRepository
+import com.reposilite.shared.extensions.withoutSqlLogging
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.javatime.datetime
@@ -48,17 +49,19 @@ internal class SqlConfigurationRepository(private val database: Database) : Conf
 
     override fun saveConfiguration(name: String, configuration: String) {
         transaction(database) {
-            if (findSharedConfigurationContent(name) == null) {
-                SettingsTable.insert {
-                    it[SettingsTable.name] = name
-                    it[SettingsTable.updateDate] = LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC)
-                    it[SettingsTable.content] = configuration
+            withoutSqlLogging {
+                if (findSharedConfigurationContent(name) == null) {
+                    SettingsTable.insert {
+                        it[SettingsTable.name] = name
+                        it[SettingsTable.updateDate] = LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC)
+                        it[SettingsTable.content] = configuration
+                    }
+                } else {
+                    SettingsTable.update(where = { SettingsTable.name eq name }, body = {
+                        it[SettingsTable.updateDate] = LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC)
+                        it[SettingsTable.content] = configuration
+                    })
                 }
-            } else {
-                SettingsTable.update(where = { SettingsTable.name eq name }, body = {
-                    it[SettingsTable.updateDate] = LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC)
-                    it[SettingsTable.content] = configuration
-                })
             }
         }
     }
