@@ -101,7 +101,7 @@ internal fun createReposiliteDslFactory(
 
     fun ContextDsl<Any>.consumeResponse() {
         response?.also { result ->
-            result.onError { journalist.logger.debug("ERR RESULT | ${ctx.method()} ${ctx.uri()} errored with $it") }
+            result.onError { journalist.logger.debug("ERR RESULT | ${ctx.method()} ${ctx.uri()} errored with ${it.status}") }
             ctx.response(result)
         }
     }

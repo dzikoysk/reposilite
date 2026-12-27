@@ -140,7 +140,8 @@ defaultFrontend: true
 # It's not recommended to mount Reposilite under custom base path
 # and you should always prioritize subdomain over this option.
 basePath: /
-# Debug mode
+# Enable temporarily to diagnose routing, response times, compression and caching.
+# Debug logs include request paths. Review them before sharing and delete diagnostic copies when done.
 debugEnabled: false
 ```
 
