@@ -16,7 +16,6 @@
 
 package com.reposilite.shared
 
-import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import panda.std.ResultAssertions.assertError
@@ -25,9 +24,15 @@ internal class BasicAuthenticationTest {
 
     @ParameterizedTest
     @ValueSource(strings = ["Basic", "xBasic"])
-    fun `should reject malformed credentials without throwing`(method: String) {
-        val error = assertError(extractFromHeader("$method invalid!"))
-        assertThat(error.status).isEqualTo(401)
+    fun `should reject malformed Base64 credentials`(method: String) {
+        // given: an authorization header with invalid Base64
+        val header = "$method invalid!"
+
+        // when: credentials are extracted from the header
+        val result = extractFromHeader(header)
+
+        // then: the request is rejected as unauthorized
+        assertError(unauthorized("Invalid authorization credentials format"), result)
     }
 
 }

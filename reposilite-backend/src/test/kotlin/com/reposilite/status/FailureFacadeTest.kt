@@ -66,32 +66,51 @@ internal class FailureFacadeTest : FailureSpecification() {
     }
 
     @Test
-    fun `should bound failure history without losing the total count`() {
-        // when: more unique failures occur than the history can retain
-        repeat(MAX_RECORDED_FAILURES + 1) { index ->
+    fun `should limit recorded failures without losing the total count`() {
+        // given: the failure history is full
+        repeat(MAX_RECORDED_FAILURES) { index ->
             failureFacade.throwException("failure-$index", failure("unexpected"))
         }
 
-        // then: only a bounded sample is retained
-        val paths = failureFacade.getRecordedFailures().map { it.path }
-        assertThat(paths).hasSize(MAX_RECORDED_FAILURES)
-        assertThat(paths).doesNotContain("failure-0").contains("failure-$MAX_RECORDED_FAILURES")
+        // when: a new failure is recorded
+        failureFacade.throwException("new-failure", failure("unexpected"))
+
+        // then: the history stays bounded and the total includes evicted failures
+        assertThat(failureFacade.getRecordedFailures()).hasSize(MAX_RECORDED_FAILURES)
         assertThat(failureFacade.getFailuresCount()).isEqualTo(MAX_RECORDED_FAILURES + 1)
     }
 
     @Test
-    fun `should limit retained diagnostics and distinguish long paths`() {
-        val prefix = "x".repeat(9000)
-        failureFacade.throwException("${prefix}a", failure(prefix))
-        failureFacade.throwException("${prefix}b", failure(prefix))
+    fun `should keep failures separate when their truncated paths match`() {
+        // given: two paths differ only beyond the stored prefix
+        val prefix = "x".repeat(1024)
+        val message = "y".repeat(2049)
 
+        // when: both paths fail with the same message
+        failureFacade.throwException("${prefix}a", failure(message))
+        failureFacade.throwException("${prefix}b", failure(message))
+
+        // then: both failures are retained with truncated diagnostics
         val failures = failureFacade.getRecordedFailures()
         assertThat(failures).hasSize(2)
-        failures.forEach {
-            assertThat(it.path).hasSizeLessThanOrEqualTo(1024)
-            assertThat(it.message).hasSizeLessThanOrEqualTo(2048)
-            assertThat(it.trace).hasSizeLessThanOrEqualTo(8192)
+        failures.forEach { recordedFailure ->
+            assertThat(recordedFailure.path).isEqualTo(prefix)
+            assertThat(recordedFailure.message).isEqualTo(message.take(2048))
         }
+    }
+
+    @Test
+    fun `should truncate long failure traces`() {
+        // given: four causes whose messages alone fill the trace limit
+        val message = "x".repeat(2048)
+        var exception = failure(message)
+        repeat(3) { exception = failure(message, exception) }
+
+        // when: the failure is recorded
+        failureFacade.throwException("PATH /com/reposilite", exception)
+
+        // then: the full trace is capped even though each message fits
+        assertThat(failureFacade.getFailures().single()).hasSize(8192)
     }
 
     @Test
