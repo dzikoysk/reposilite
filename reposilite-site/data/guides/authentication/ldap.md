@@ -20,19 +20,13 @@ Then, you can configure configuration to your LDAP server.
 |     userFilter     | (&(objectClass=person)(ou=Maven Users))  |                                       LDAP user filter                                       |
 |      userType      |         TEMPORARY or PERSISTENT          |                                     Type of mapped token                                     |
 
-### Upgrading from 3.6.9 or earlier
+### LDAP access tokens
 
-Earlier versions used the first LDAP password as the local secret for automatically created tokens.
-Changing the password or deleting the account in LDAP does not invalidate that local secret.
-Temporary tokens disappear on restart. Older persistent tokens do not record their origin, so review them against your LDAP provisioning records.
+In 3.6.9 and earlier, Reposilite used the user's LDAP password as the token secret. Persistent tokens keep that secret after an upgrade.
 
-After upgrading all instances, use **Regenerate secret** in the Tokens dashboard for each persistent token created by LDAP.
-For names without spaces, you can also run `token-regenerate <name> --silent` in the Reposilite console.
-This replaces the local secret and preserves routes and permissions. Revoke tokens for former users.
-Review any clients using these tokens before rotating them. Restart other instances sharing the database to clear cached credentials.
+Starting with 3.6.10, Reposilite generates a random secret for each new LDAP token and never shares it, so users sign in through LDAP only.
 
-Reposilite caches successful logins for up to 10 minutes. After a password change, account removal or group membership change in LDAP, cached credentials may still work from the same IP address until the entry expires. Repeated requests do not extend that window.
-Independently issued local credentials remain valid until rotated, revoked or expired.
+`Note` Reposilite caches successful LDAP logins, so password and account changes can take up to 10 minutes to take effect.
 
 `Tip` If you're not familiar with LDAP, 
 you may also try to find some detailed docs about LDAP integration in other open source tools such as e.g. [GitLab Docs / LDAP](https://docs.gitlab.com/ee/administration/auth/ldap/). 
