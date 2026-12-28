@@ -26,7 +26,6 @@ import software.amazon.awssdk.services.s3.model.HeadObjectRequest
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse
 import software.amazon.awssdk.services.s3.model.PutObjectRequest
 import software.amazon.awssdk.services.s3.model.PutObjectResponse
-import java.nio.file.Path
 
 /**
  * This S3 clients caches head object requests
@@ -61,8 +60,10 @@ class CachableS3Client : DelegatingS3Client {
         // If a new object has been written, we also want to invalidate the cache for its maven-metadata.xml file.
         // We don't look for special suffix, we just go blindly one level up and invalidate the maven-metadata.xml file.
         // When in doubt, we invalidate the cache a bit too often, but it keeps the logic simple and more robust
-        Path.of(s3Key).parent?.parent?.let { parentPath ->
-            val metadataKey = parentPath.resolve("maven-metadata.xml").toString()
+        // S3 keys always use '/' and may contain any character, so they can't be processed as platform-dependent file system paths
+        val parentKey = s3Key.substringBeforeLast('/', "").substringBeforeLast('/', "")
+        if (parentKey.isNotEmpty()) {
+            val metadataKey = "$parentKey/maven-metadata.xml"
             cache.asMap().keys.removeIf { s -> s.startsWith(metadataKey) }
         }
     }
