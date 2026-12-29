@@ -25,6 +25,7 @@ import com.reposilite.configuration.local.LocalConfiguration
 import com.reposilite.configuration.shared.SharedConfigurationFacade
 import com.reposilite.maven.api.PreResolveEvent
 import com.reposilite.maven.application.MavenSettings
+import com.reposilite.maven.application.MirroredRepositorySettings
 import com.reposilite.maven.application.RepositorySettings
 import com.reposilite.maven.specification.MavenIntegrationSpecification
 import com.reposilite.shared.ErrorResponse
@@ -51,7 +52,25 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 
 @ExtendWith(RecommendedLocalSpecificationJunitExtension::class)
-internal class LocalMavenIntegrationTest : MavenIntegrationTest()
+internal class LocalMavenIntegrationTest : MavenIntegrationTest() {
+
+    @Test
+    fun `should skip a broken mirror before opening repository storage`() {
+        // given: a repository with an invalid proxy
+        val mirror = MirroredRepositorySettings(reference = "https://example.invalid", httpProxy = "invalid")
+        val repository = RepositorySettings(id = "broken", proxied = listOf(mirror))
+        val settings = useFacade<SharedConfigurationFacade>().getDomainSettings<MavenSettings>()
+
+        // when: Maven reloads its repositories
+        settings.update { it.copy(repositories = it.repositories + repository) }
+
+        // then: the bad entry has no storage and other repositories still work
+        assertThat(reposiliteWorkingDirectory.resolve("repositories/broken")).doesNotExist()
+        assertThat(mavenFacade.getRepository("broken")).isNull()
+        assertThat(mavenFacade.getRepository("releases")).isNotNull()
+    }
+
+}
 
 @ExtendWith(RecommendedRemoteSpecificationJunitExtension::class)
 internal class RemoteMavenIntegrationTest : MavenIntegrationTest() {

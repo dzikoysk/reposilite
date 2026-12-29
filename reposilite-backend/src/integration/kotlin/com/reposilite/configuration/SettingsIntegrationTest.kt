@@ -32,6 +32,7 @@ import com.reposilite.journalist.backend.InMemoryLogger
 import com.reposilite.journalist.tinylog.TinyLogLogger
 import com.reposilite.journalist.tinylog.TinyLogWriter
 import com.reposilite.maven.application.MavenSettings
+import com.reposilite.npm.application.NpmSettings
 import com.reposilite.shared.ErrorResponse
 import com.reposilite.statistics.api.ResolvedRequestsInterval.YEARLY
 import com.reposilite.statistics.application.StatisticsSettings
@@ -59,7 +60,8 @@ internal abstract class SettingsIntegrationTest : SettingsIntegrationSpecificati
             "statistics" to StatisticsSettings::class,
             "frontend" to FrontendSettings::class,
             "javadoc" to JavadocSettings::class,
-            "maven" to MavenSettings::class
+            "maven" to MavenSettings::class,
+            "npm" to NpmSettings::class
         )
     }
 
@@ -129,7 +131,8 @@ internal abstract class SettingsIntegrationTest : SettingsIntegrationSpecificati
         "statistics" to StatisticsSettings(resolvedRequestsInterval = YEARLY),
         "frontend" to FrontendSettings(id = "test"),
         "javadoc" to JavadocSettings(enabled = false),
-        "maven" to MavenSettings(repositories = emptyList())
+        "maven" to MavenSettings(repositories = emptyList()),
+        "npm" to NpmSettings()
     )
 
     @Test

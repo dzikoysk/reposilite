@@ -21,24 +21,23 @@ import com.reposilite.journalist.Journalist
 import com.reposilite.maven.application.RepositorySettings
 import com.reposilite.plugin.Extensions
 import com.reposilite.repository.RepositoryFacade
-import com.reposilite.repository.api.RepositoryIdentity
+import com.reposilite.repository.RepositoryLoader
 import com.reposilite.shared.http.RemoteClientProvider
 import com.reposilite.statistics.StatisticsFacade
 import com.reposilite.status.FailureFacade
 import com.reposilite.storage.StorageFacade
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicReference
 import panda.std.reactive.Reference
 
 internal class MavenRepositories(
-    private val journalist: Journalist,
-    private val workingDirectory: Path,
-    private val remoteClientProvider: RemoteClientProvider,
-    private val authenticationFacade: AuthenticationFacade,
+    journalist: Journalist,
+    workingDirectory: Path,
+    remoteClientProvider: RemoteClientProvider,
+    authenticationFacade: AuthenticationFacade,
     extensions: Extensions,
-    private val failureFacade: FailureFacade,
+    failureFacade: FailureFacade,
     statisticsFacade: StatisticsFacade,
-    private val storageFacade: StorageFacade,
+    storageFacade: StorageFacade,
     mirrorService: MirrorService,
     resolutionProvider: ResolutionProvider,
     repositoryFacade: RepositoryFacade,
@@ -55,45 +54,22 @@ internal class MavenRepositories(
         extensions = extensions
     )
 
-    private val repositories = AtomicReference(createRepositories(repositoriesSource.get()))
-
-    init {
-        repositoriesSource.subscribe { settings ->
-            repositories.get().values.forEach { it.shutdown() }
-            repositories.set(createRepositories(settings))
-        }
-    }
-
-    private fun createRepositories(repositoriesConfiguration: List<RepositorySettings>): Map<String, Repository> {
-        val factory = RepositoryFactory(
-            journalist = journalist,
-            workingDirectory = workingDirectory,
-            authenticationFacade = authenticationFacade,
-            remoteClientProvider = remoteClientProvider,
-            failureFacade = failureFacade,
-            storageFacade = storageFacade,
-            repositoryService = repositoryService,
-            repositoriesNames = repositoriesConfiguration.map { it.id },
-        )
-
-        val duplicatedNames = repositoriesConfiguration.groupingBy { it.id }.eachCount().filterValues { it > 1 }.keys
-        return repositoriesConfiguration.asSequence()
-            .mapNotNull { configuration ->
-                val identity = RepositoryIdentity.create(configuration.id)
-                    .onError { failureFacade.throwException("Cannot load ${configuration.id} repository", IllegalArgumentException(it)) }
-                    .orNull() ?: return@mapNotNull null
-
-                runCatching {
-                    require(configuration.id !in duplicatedNames) {
-                        "Repository name '${configuration.id}' is duplicated in Maven repository settings"
-                    }
-                    factory.createRepository(identity, configuration)
-                }
-                    .onFailure { failureFacade.throwException("Cannot load ${configuration.id} repository", it) }
-                    .getOrNull()
-            }
-            .associateBy { it.name }
-    }
+    private val loader = RepositoryLoader(journalist, workingDirectory, storageFacade, failureFacade)
+    private val factory = RepositoryFactory(
+        journalist = journalist,
+        authenticationFacade = authenticationFacade,
+        remoteClientProvider = remoteClientProvider,
+        failureFacade = failureFacade,
+        repositoryService = repositoryService,
+        loader = loader,
+        repositoriesSource = repositoriesSource,
+    )
+    private val repositories = loader.load(
+        source = repositoriesSource,
+        id = { it.id },
+        shutdown = { it.shutdown() },
+        create = factory::createRepository,
+    )
 
     fun getRepository(name: String): Repository? =
         repositories.get()[name]
