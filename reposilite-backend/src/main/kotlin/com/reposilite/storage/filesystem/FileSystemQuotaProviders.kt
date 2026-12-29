@@ -21,6 +21,7 @@ import com.reposilite.shared.ErrorResponse
 import com.reposilite.shared.toErrorResponse
 import io.javalin.http.HttpStatus.INSUFFICIENT_STORAGE
 import panda.std.Result
+import panda.std.asSuccess
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import kotlin.io.path.fileStore
@@ -32,6 +33,7 @@ import kotlin.io.path.fileStore
 internal class FixedQuota(
     journalist: Journalist,
     rootDirectory: Path,
+    override val usageTracker: UsageTracker,
     private val maxSize: Long,
     filePermissions: Set<PosixFilePermission>,
 ) : FileSystemStorageProvider(
@@ -48,8 +50,10 @@ internal class FixedQuota(
 
     override fun canHold(contentLength: Long): Result<Long, ErrorResponse> =
         usage()
-            .map { usage -> maxSize - usage }
-            .filter({ available -> contentLength <= available }, { INSUFFICIENT_STORAGE.toErrorResponse("Repository cannot hold the given file (${maxSize - it} + $contentLength > $maxSize)") })
+            .filter({ used -> contentLength == 0L || contentLength <= maxSize - used }) { used ->
+                INSUFFICIENT_STORAGE.toErrorResponse("Repository cannot hold the given file ($used + $contentLength > $maxSize)")
+            }
+            .map { used -> (maxSize - used).coerceAtLeast(0) }
 
 }
 
@@ -60,6 +64,7 @@ internal class FixedQuota(
 internal class PercentageQuota(
     journalist: Journalist,
     rootDirectory: Path,
+    override val usageTracker: UsageTracker,
     private val maxPercentage: Double,
     filePermissions: Set<PosixFilePermission>,
 ) : FileSystemStorageProvider(
@@ -77,10 +82,24 @@ internal class PercentageQuota(
     override fun canHold(contentLength: Long): Result<Long, ErrorResponse> =
         usage()
             .map { usage ->
-                val capacity = rootDirectory.fileStore().usableSpace
-                val max = capacity * maxPercentage
-                max.toLong() - usage
+                val maxSize = (rootDirectory.fileStore().totalSpace * maxPercentage).toLong()
+                (maxSize - usage).coerceAtLeast(0)
             }
             .filter({ available -> contentLength <= available }, { INSUFFICIENT_STORAGE.toErrorResponse("Repository cannot hold the given file ($contentLength too much for $maxPercentage%)") })
+
+}
+
+internal class NoQuota(
+    journalist: Journalist,
+    rootDirectory: Path,
+    filePermissions: Set<PosixFilePermission>,
+) : FileSystemStorageProvider(
+    journalist = journalist,
+    rootDirectory = rootDirectory,
+    filePermissions = filePermissions,
+) {
+
+    override fun canHold(contentLength: Long): Result<Long, ErrorResponse> =
+        Long.MAX_VALUE.asSuccess()
 
 }

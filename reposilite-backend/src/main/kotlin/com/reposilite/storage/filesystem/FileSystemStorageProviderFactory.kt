@@ -21,9 +21,10 @@ import com.reposilite.status.FailureFacade
 import com.reposilite.storage.StorageProviderFactory
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.attribute.PosixFilePermissions
+import java.util.UUID
 import java.util.regex.Pattern
 import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteIfExists
 import panda.std.Result
 import panda.std.asError
 import panda.std.asSuccess
@@ -35,67 +36,6 @@ class FileSystemStorageProviderFactory : StorageProviderFactory<FileSystemStorag
         private const val KB_FACTOR: Long = 1024
         private const val MB_FACTOR = 1024 * KB_FACTOR
         private const val GB_FACTOR = 1024 * MB_FACTOR
-        private val DEFAULT_FILE_PERMISSIONS = PosixFilePermissions.fromString("rw-------")
-
-        /**
-         * @param rootDirectory root directory of storage space
-         * @param quota quota to use as % or in bytes
-         */
-        fun of(
-            journalist: Journalist,
-            rootDirectory: Path,
-            quota: String,
-            filePermissions: Set<PosixFilePermission> = DEFAULT_FILE_PERMISSIONS,
-        ): FileSystemStorageProvider =
-            if (quota.endsWith("%")) {
-                of(
-                    journalist = journalist,
-                    rootDirectory = rootDirectory,
-                    maxPercentage = quota.substring(0, quota.length - 1).toInt() / 100.0,
-                    filePermissions = filePermissions,
-                )
-            } else {
-                of(
-                    journalist = journalist,
-                    rootDirectory = rootDirectory,
-                    maxSize = displaySizeToBytesCount(quota),
-                    filePermissions = filePermissions,
-                )
-            }
-
-        /**
-         * @param rootDirectory root directory of storage space
-         * @param maxSize the largest amount of storage available for use, in bytes
-         */
-        fun of(
-            journalist: Journalist,
-            rootDirectory: Path,
-            maxSize: Long,
-            filePermissions: Set<PosixFilePermission> = DEFAULT_FILE_PERMISSIONS,
-        ): FileSystemStorageProvider =
-            FixedQuota(
-                journalist = journalist,
-                rootDirectory = rootDirectory,
-                maxSize = maxSize,
-                filePermissions = filePermissions,
-            )
-
-        /**
-         * @param rootDirectory root directory of storage space
-         * @param maxPercentage the maximum percentage of the disk available for use
-         */
-        fun of(
-            journalist: Journalist,
-            rootDirectory: Path,
-            maxPercentage: Double,
-            filePermissions: Set<PosixFilePermission> = DEFAULT_FILE_PERMISSIONS,
-        ): FileSystemStorageProvider =
-            PercentageQuota(
-                journalist = journalist,
-                rootDirectory = rootDirectory,
-                maxPercentage = maxPercentage,
-                filePermissions = filePermissions,
-            )
 
         fun parseFilePermissions(value: String): Result<Set<PosixFilePermission>, String> {
             val trimmed = value.trim()
@@ -156,12 +96,22 @@ class FileSystemStorageProviderFactory : StorageProviderFactory<FileSystemStorag
 
         repositoryDirectory.createDirectories()
 
-        return of(
-            journalist = journalist,
-            rootDirectory = repositoryDirectory,
-            quota = settings.quota,
-            filePermissions = filePermissions,
-        )
+        val root = repositoryDirectory.toRealPath()
+        val key = UUID.nameUUIDFromBytes(root.toString().toByteArray())
+        val counter = workingDirectory.resolveSibling(".local").resolve("usage").resolve(key.toString())
+        val quota = settings.quota
+
+        if (quota == null || quota == "100%") {
+            runCatching { counter.deleteIfExists() }
+                .onFailure { failureFacade.throwException("Cannot discard usage for $repositoryName", it) }
+            return NoQuota(journalist, repositoryDirectory, filePermissions)
+        }
+
+        val tracker = UsageTracker(root, counter, failureFacade)
+        return when {
+            quota.endsWith("%") -> PercentageQuota(journalist, repositoryDirectory, tracker, quota.dropLast(1).toInt() / 100.0, filePermissions)
+            else -> FixedQuota(journalist, repositoryDirectory, tracker, displaySizeToBytesCount(quota), filePermissions)
+        }.also { tracker.restore() }
     }
 
     override val settingsType: Class<FileSystemStorageProviderSettings> =

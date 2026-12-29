@@ -57,10 +57,9 @@
 import {DispatchRenderer, rendererProps, useJsonFormsControlWithDetail} from '@jsonforms/vue'
 import {useVanillaControl} from '@jsonforms/vue-vanilla'
 import {computed} from 'vue'
-import {and, findUISchema, rankWith, schemaMatches, uiTypeIs} from '@jsonforms/core'
-import includes from 'lodash/includes'
+import {and, findUISchema, rankWith, schemaTypeIs, uiTypeIs} from '@jsonforms/core'
 
-export const tester = rankWith(2, and(uiTypeIs('Control'), schemaMatches(schema => Array.isArray(schema.type) && includes(schema.type, 'null'))))
+export const tester = rankWith(2, and(uiTypeIs('Control'), schemaTypeIs('object'), schemaTypeIs('null')))
 
 export default {
   name: 'OptionalRenderer',

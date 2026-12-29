@@ -82,15 +82,18 @@ class Repository internal constructor(
     fun writeFileChecksums(location: Location, bytes: InputStream): Result<Unit, ErrorResponse> {
         val temporaryFile = File.createTempFile("reposilite-", "-file-checksum")
 
-        bytes.use { input ->
-            temporaryFile.outputStream().use { output ->
-                input.copyTo(output)
+        return try {
+            bytes.use { input ->
+                temporaryFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
             }
-        }
 
-        return Checksum.entries
-            .fold(Result.ok<Unit, ErrorResponse>(Unit)) { result, checksum -> result.flatMap { writeFileChecksum(location, temporaryFile, checksum) } }
-            .peek { temporaryFile.delete() }
+            Checksum.entries
+                .fold(Result.ok<Unit, ErrorResponse>(Unit)) { result, checksum -> result.flatMap { writeFileChecksum(location, temporaryFile, checksum) } }
+        } finally {
+            temporaryFile.delete()
+        }
     }
 
     private fun writeFileChecksum(location: Location, file: File, checksum: Checksum): Result<Unit, ErrorResponse> =
