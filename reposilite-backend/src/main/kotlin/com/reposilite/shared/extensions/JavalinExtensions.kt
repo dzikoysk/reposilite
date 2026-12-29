@@ -31,11 +31,14 @@ import io.javalin.http.Header.CONTENT_SECURITY_POLICY
 import io.javalin.http.Header.LAST_MODIFIED
 import io.javalin.http.HttpStatus
 import java.io.Closeable
+import java.io.FilterInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.Charset
 import kotlin.time.Duration.Companion.hours
 import org.eclipse.jetty.ee10.servlet.HttpOutput
+import org.eclipse.jetty.ee10.servlet.ServletContextRequest
 import panda.std.Result
 import java.time.Instant
 import java.time.ZoneId
@@ -143,6 +146,26 @@ internal fun Context.attachmentHeaders(
 
     contentType(contentType)
 }
+
+internal fun Context.abortCommittedResponseOnReadFailure(source: InputStream): InputStream =
+    object : FilterInputStream(source) {
+        override fun read(): Int = readOrAbort { super.read() }
+
+        override fun read(bytes: ByteArray, offset: Int, length: Int): Int =
+            readOrAbort { super.read(bytes, offset, length) }
+
+        private fun readOrAbort(read: () -> Int): Int =
+            try {
+                read()
+            } catch (failure: IOException) {
+                if (res().isCommitted) {
+                    // A regular close can send a successful end-of-body for a chunked response.
+                    runCatching { ServletContextRequest.getServletContextRequest(req())?.servletChannel?.abort(failure) }
+                        .onFailure { if (it !== failure) failure.addSuppressed(it) }
+                }
+                throw failure
+            }
+    }
 
 fun Context.acceptsBody(): Boolean =
     method() != HEAD && method() != OPTIONS

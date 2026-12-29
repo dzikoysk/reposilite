@@ -23,10 +23,11 @@ import com.reposilite.shared.notFound
 import com.reposilite.shared.stream.BoundedInputStream
 import com.reposilite.shared.stream.BoundedInputStreamLimitExceededException
 import com.reposilite.shared.stream.SizedInputStream
+import com.reposilite.shared.stream.contentLength
 import com.reposilite.shared.toErrorResponse
 import com.reposilite.shared.toErrorResult
 import com.reposilite.storage.FilesComparator
-import com.reposilite.storage.StorageProvider
+import com.reposilite.storage.StreamingStorageProvider
 import com.reposilite.storage.VersionComparator
 import com.reposilite.storage.api.DirectoryInfo
 import com.reposilite.storage.api.DocumentInfo
@@ -81,7 +82,7 @@ abstract class FileSystemStorageProvider protected constructor(
     val journalist: Journalist,
     val rootDirectory: Path,
     private val filePermissions: Set<PosixFilePermission>,
-) : StorageProvider {
+) : StreamingStorageProvider {
 
     private enum class LockMode {
         READ,
@@ -136,8 +137,32 @@ abstract class FileSystemStorageProvider protected constructor(
     }
 
     override fun putFile(location: Location, inputStream: InputStream): Result<Unit, ErrorResponse> =
+        putFile(location, inputStream, null) {}
+
+    override fun putStreamingFile(
+        location: Location,
+        source: InputStream,
+        onReadable: (open: () -> InputStream?) -> Unit,
+    ): Result<Unit, ErrorResponse> {
+        val staging = GrowingCacheFile()
+        return try {
+            putFile(location, source, staging) { onReadable(staging::open) }
+                .peek { staging.finish(null) }
+                .onError { staging.finish(it.message) }
+        } catch (failure: Throwable) {
+            staging.finish(failure.message ?: "Cache write failed")
+            throw failure
+        }
+    }
+
+    private fun putFile(
+        location: Location,
+        inputStream: InputStream,
+        staging: GrowingCacheFile?,
+        onStaged: () -> Unit,
+    ): Result<Unit, ErrorResponse> =
         inputStream.use { data ->
-            canHold(0)
+            canHold(if (staging == null) 0L else data.contentLength.coerceAtLeast(0L))
                 .mapErr { INSUFFICIENT_STORAGE.toErrorResponse("Not enough storage space available: ${it.message}") }
                 .flatMap { limit -> location.resolveWithRootDirectory().map { limit to it } }
                 .peek { (_, file) -> file.createParentDirectories() }
@@ -147,11 +172,16 @@ abstract class FileSystemStorageProvider protected constructor(
                     // Let's try with temporary files.
                     // ~ https://github.com/dzikoysk/reposilite/issues/264
 
-                    useTempFile { temporaryFile ->
-                        copyBounded(source = data, destination = temporaryFile, maxBytes = limit)
+                    useTempFile(staging) { temporaryFile ->
+                        if (staging != null) {
+                            staging.begin(temporaryFile, data.contentLength)
+                            onStaged()
+                        }
+                        copyBounded(source = data, destination = temporaryFile, maxBytes = limit, staging = staging)
                             // Re-check post-write: InputStream.available() is just a hint and returns 0 for HTTP request bodies.
                             .flatMap { canHold(temporaryFile.fileSize()).mapErr { INSUFFICIENT_STORAGE.toErrorResponse("Not enough storage space available: ${it.message}") } }
                             .peek {
+                                staging?.seal()
                                 acquireFileAccessLock(location, LockMode.WRITE).use {
                                     setFilePermissions(temporaryFile)
                                     temporaryFile.moveTo(file, overwrite = true)
@@ -170,18 +200,19 @@ abstract class FileSystemStorageProvider protected constructor(
         }
     }
 
-    private inline fun <T> useTempFile(block: (Path) -> T): T {
+    private inline fun <T> useTempFile(staging: GrowingCacheFile?, block: (Path) -> T): T {
         val temporaryFile = createTempFile("reposilite-", "-fs-put")
         return try {
             block(temporaryFile)
         } finally {
+            staging?.seal()
             temporaryFile.deleteIfExists()
         }
     }
 
-    private fun copyBounded(source: InputStream, destination: Path, maxBytes: Long): Result<Unit, ErrorResponse> =
+    private fun copyBounded(source: InputStream, destination: Path, maxBytes: Long, staging: GrowingCacheFile?): Result<Unit, ErrorResponse> =
         try {
-            destination.outputStream().use { out -> BoundedInputStream(source, maxBytes).copyTo(out) }
+            destination.outputStream().use { out -> BoundedInputStream(source, maxBytes).copyTo(staging?.trackWrites(out) ?: out) }
             Unit.asSuccess()
         } catch (overflow: BoundedInputStreamLimitExceededException) {
             INSUFFICIENT_STORAGE.toErrorResult("Upload exceeded the available quota of ${overflow.limitBytes} bytes")

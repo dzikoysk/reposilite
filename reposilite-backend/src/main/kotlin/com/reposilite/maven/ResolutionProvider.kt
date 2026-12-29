@@ -142,18 +142,18 @@ internal class ResolutionProvider(
         }
     }
 
-    private fun Location.isResolutionMetadata(): Boolean =
-        getSimpleName().let { name ->
-            when {
-                name.endsWith(".pom") -> true
-                name.endsWith(".module") -> true
-                name == METADATA_FILE -> true
-                name.endsWith(".xml") -> name == "ivy.xml" || name.startsWith("ivy-")
-                else -> false
-            }
-        }
-
     override fun getLogger(): Logger =
         journalist.logger
 
 }
+
+internal fun Location.isResolutionMetadata(): Boolean =
+    getSimpleName().let { name ->
+        when {
+            name.endsWith(".pom") -> true
+            name.endsWith(".module") -> true
+            name == METADATA_FILE -> true
+            name.endsWith(".xml") -> name == "ivy.xml" || name.startsWith("ivy-")
+            else -> false
+        }
+    }

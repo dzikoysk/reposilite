@@ -136,7 +136,13 @@ data class MirroredRepositorySettings(
         _This should only ever be turned on in conjunction with the store option or with a secondary mirror host that has this option turned off.<br/>
         If you are looking to hide this mirror from unauthenticated connections, please use repository visibility options instead._
     """)
-    val authenticatedFetchingOnly: Boolean = false
+    val authenticatedFetchingOnly: Boolean = false,
+    @get:Doc(title = "Stream While Caching", description = """
+        Serve artifacts before the cache write finishes. Requires a storage provider that supports streaming writes (filesystem) and remote mirrors that all enable Store and Stream While Caching.
+        Maven metadata (including its checksums), POMs, Gradle .module files, and Ivy descriptors still wait for the cache write.
+        After the response headers are sent, an upstream or storage failure ends the transfer instead of returning a new HTTP status (such as 502 or 507).
+    """)
+    val streamWhileCaching: Boolean = false,
 ) : SharedSettings
 
 @Doc(title = "Mirror Credentials", description = "The authorization credentials used to access mirrored repository.")

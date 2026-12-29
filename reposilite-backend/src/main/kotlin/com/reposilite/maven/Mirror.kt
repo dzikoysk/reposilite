@@ -21,16 +21,23 @@ import com.reposilite.shared.ErrorResponse
 import com.reposilite.shared.http.RemoteClient
 import com.reposilite.shared.internalServerError
 import com.reposilite.shared.notFoundError
+import com.reposilite.shared.stream.contentLength
 import com.reposilite.shared.toErrorResult
 import com.reposilite.storage.api.Location
 import io.javalin.http.HttpStatus.BAD_GATEWAY
 import panda.std.Result
+import java.io.FilterInputStream
+import java.io.InputStream
 
 data class MirrorHost(
     val host: String,
     val configuration: MirroredRepositorySettings,
     val client: RemoteClient
 )
+
+internal class StreamingArtifact(source: InputStream) : FilterInputStream(source) {
+    val length: Long = source.contentLength
+}
 
 enum class StoragePolicy {
     PRIORITIZE_UPSTREAM_METADATA,
