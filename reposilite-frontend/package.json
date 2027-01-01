@@ -48,7 +48,7 @@
     "@vue/compiler-sfc": "^3.5.46",
     "body-parser": "^2.4.0",
     "concurrently": "^10.0.7",
-    "eslint": "^10.16.0",
+    "eslint": "^10.17.0",
     "eslint-plugin-vue": "^10.13.0",
     "express": "^5.3.0",
     "globals": "^17.15.0",
