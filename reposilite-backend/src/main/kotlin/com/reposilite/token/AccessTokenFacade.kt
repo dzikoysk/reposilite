@@ -21,7 +21,6 @@ import com.reposilite.plugin.Extensions
 import com.reposilite.plugin.api.Facade
 import com.reposilite.shared.ErrorResponse
 import com.reposilite.shared.badRequestError
-import com.reposilite.shared.internalServer
 import com.reposilite.shared.notFoundError
 import com.reposilite.storage.api.Location
 import com.reposilite.token.AccessTokenPermission.MANAGER
@@ -42,13 +41,10 @@ import com.reposilite.token.api.SecretType
 import com.reposilite.token.api.SecretType.ENCRYPTED
 import com.reposilite.token.api.SecretType.RAW
 import com.reposilite.token.api.UpdateAccessTokenRequest
-import com.reposilite.token.application.AccessTokenPlugin.Companion.MAX_ROUTE_LENGTH
 import panda.std.Result
 import panda.std.asError
-import panda.std.asSuccess
 import panda.std.letIf
 import java.nio.file.Path
-import java.sql.SQLException
 import java.time.Clock
 import java.time.LocalDate
 
@@ -58,102 +54,95 @@ class AccessTokenFacade internal constructor(
     private val persistentRepository: AccessTokenRepository,
     private val exportService: ExportService,
     private val pluginExtensions: Extensions,
-    internal val clock: Clock
+    private val clock: Clock
 ) : Facade, Journalist {
 
     internal val lifecycleEvents = Extensions(journalist)
 
-    @Deprecated("Use saveToken to handle missing tokens")
+    @Deprecated("Use saveToken to handle validation and storage errors")
     fun createAccessToken(request: CreateAccessTokenRequest): CreateAccessTokenResponse =
         saveToken(request).get()
 
-    fun saveToken(request: CreateAccessTokenRequest): Result<CreateAccessTokenResponse, ErrorResponse> =
-        tokenStorage("save", request.routes) {
-            val validation = AccessToken.validateName(request.name)
-            if (validation.isErr) return@tokenStorage validation.error.asError()
+    fun saveToken(request: CreateAccessTokenRequest): Result<CreateAccessTokenResponse, ErrorResponse> {
+        val validation = Route.validatePaths(request.routes.asSequence().map { it.path })
+            .flatMap { AccessToken.validateName(request.name) }
+        if (validation.isErr) {
+            return validation.error.asError()
+        }
 
-            val existingToken = request.type.getRepository().findAccessTokenByName(request.name)
-            val oppositeToken = request.type.getOppositeRepository().findAccessTokenByName(request.name)
+        val existingToken = request.type.getRepository().findAccessTokenByName(request.name)
+        val oppositeToken = request.type.getOppositeRepository().findAccessTokenByName(request.name)
 
-            if (existingToken?.owner != null || oppositeToken?.owner != null) return@tokenStorage badRequestError("Cannot replace an owned token")
+        if (existingToken?.owner != null || oppositeToken?.owner != null) {
+            return badRequestError("Cannot replace an owned token")
+        }
 
-            val secret = request.secret ?: generateSecret()
-            val encodedSecret =
-                when (request.secretType) {
-                    RAW -> AccessTokenSecurityProvider.encodeSecret(secret)
-                    ENCRYPTED -> secret
-                }
+        val secret = request.secret ?: generateSecret()
+        val encodedSecret =
+            when (request.secretType) {
+                RAW -> AccessTokenSecurityProvider.encodeSecret(secret)
+                ENCRYPTED -> secret
+            }
 
-            val token = AccessToken(
-                identifier = existingToken?.identifier ?: AccessTokenIdentifier(type = request.type),
-                name = request.name,
-                createdAt = LocalDate.now(clock),
-                encryptedSecret = encodedSecret,
-                description = request.description,
-                expiresAt = request.expiresAt,
-            )
+        val token = AccessToken(
+            identifier = existingToken?.identifier ?: AccessTokenIdentifier(type = request.type),
+            name = request.name,
+            createdAt = LocalDate.now(clock),
+            encryptedSecret = encodedSecret,
+            description = request.description,
+            expiresAt = request.expiresAt,
+        )
 
-            val routes = request.routes.toRoutes()
+        val routes = request.routes.toRoutes()
 
-            // Complete the SQL operation before publishing or removing the in-memory token.
-            if (oppositeToken != null && request.type == TEMPORARY) removeToken(oppositeToken.identifier)
-
-            request.type.getRepository().saveToken(token, request.permissions, routes).map { saved ->
-                if (oppositeToken != null && request.type == PERSISTENT) removeToken(oppositeToken.identifier)
+        return replaceToken(token, request.permissions, routes, oppositeToken?.identifier)
+            .map { saved ->
                 notifyTokenChange(saved.identifier, if (existingToken == null) CREATED else UPDATED)
                 CreateAccessTokenResponse(saved.toDto(), request.permissions, routes, secret)
             }
-        }
-
-    fun updateAccessToken(name: String, request: UpdateAccessTokenRequest): Result<AccessTokenDetailsDto, ErrorResponse> =
-        tokenStorage("update", request.routes) {
-            val raw = getRawAccessTokenByName(name) ?: return@tokenStorage notFoundError("Token not found")
-            val repository = raw.identifier.type.getRepository()
-            val routes = request.routes?.toRoutes()
-            val updated = when {
-                request.description == null && !request.updateExpiresAt ->
-                    repository.updateGrants(raw.identifier, request.permissions, routes).map { raw }
-                else -> repository.saveToken(
-                    raw.copy(
-                        description = request.description ?: raw.description,
-                        expiresAt = if (request.updateExpiresAt) request.expiresAt else raw.expiresAt,
-                    ),
-                    request.permissions,
-                    routes
-                )
-            }
-
-            updated.map { token ->
-                notifyTokenChange(token.identifier, UPDATED)
-                getAccessTokenDetails(token.toDto())
-            }
-        }
-
-    private fun Set<CreateAccessTokenRequest.Route>.toRoutes(): Set<Route> =
-        flatMapTo(HashSet()) { route -> route.permissions.map { Route(route.path, it) } }
-
-    private fun <T> tokenStorage(
-        operation: String,
-        routes: Set<CreateAccessTokenRequest.Route>? = null,
-        block: () -> Result<T, ErrorResponse>
-    ): Result<T, ErrorResponse> {
-        if (routes.orEmpty().any { it.path.length > MAX_ROUTE_LENGTH }) return badRequestError("Token route is too long")
-
-        return Result.supplyThrowing(SQLException::class.java) { block() }
-            .mapErr {
-                logger.exception(it)
-                internalServer("Failed to $operation access token")
-            }
-            .flatMap { it }
     }
 
-    @Deprecated("Use importToken to handle missing tokens")
+    private fun replaceToken(
+        token: AccessToken,
+        permissions: Set<AccessTokenPermission>,
+        routes: Set<Route>,
+        oppositeId: AccessTokenIdentifier?
+    ): Result<AccessToken, ErrorResponse> {
+        // Complete the persistent write first so a failure leaves temporary credentials intact.
+        if (oppositeId?.type == PERSISTENT) {
+            val removal = deleteToken(oppositeId)
+            if (removal.isErr) {
+                return removal.error.asError()
+            }
+        }
+
+        val saved = token.identifier.type.getRepository().saveToken(token, permissions, routes)
+        if (saved.isOk && oppositeId?.type == TEMPORARY) {
+            val removal = deleteToken(oppositeId)
+            if (removal.isErr && removal.error.status != 404) {
+                return removal.error.asError()
+            }
+        }
+
+        return saved
+    }
+
+    fun updateAccessToken(name: String, request: UpdateAccessTokenRequest): Result<AccessTokenDetailsDto, ErrorResponse> {
+        val token = getRawAccessTokenByName(name) ?: return notFoundError("Token not found")
+
+        return modifyToken(token.identifier) { updateToken(token.identifier, request) }
+            .map { getAccessTokenDetails(it.toDto()) }
+    }
+
+    @Deprecated("Use importToken to handle validation and storage errors")
     fun addAccessToken(accessTokenDetails: AccessTokenDetails): AccessTokenDto =
         importToken(accessTokenDetails).get()
 
     fun importToken(accessTokenDetails: AccessTokenDetails): Result<AccessTokenDto, ErrorResponse> =
         with (accessTokenDetails) {
-            if (accessToken.owner != null) return badRequestError("Cannot import an owned token")
+            if (accessToken.owner != null) {
+                return badRequestError("Cannot import an owned token")
+            }
 
             saveToken(
                 CreateAccessTokenRequest(
@@ -183,7 +172,7 @@ class AccessTokenFacade internal constructor(
             ?: false
 
     fun addPermission(identifier: AccessTokenIdentifier, permission: AccessTokenPermission): Result<AccessTokenPermission, ErrorResponse> =
-        modifyGrants(identifier) { addPermission(identifier, permission) }
+        modifyToken(identifier) { addPermission(identifier, permission) }
 
     fun hasPermission(identifier: AccessTokenIdentifier, permission: AccessTokenPermission): Boolean =
         identifier.type.getRepository().findAccessTokenPermissionsById(identifier).contains(permission)
@@ -207,19 +196,22 @@ class AccessTokenFacade internal constructor(
             .any { it.path.startsWith(pathFragment, ignoreCase = true) || pathFragment.startsWith(it.path) }
 
     fun deletePermission(identifier: AccessTokenIdentifier, permission: AccessTokenPermission): Result<Unit, ErrorResponse> =
-        modifyGrants(identifier) { deletePermission(identifier, permission) }
+        modifyToken(identifier) { deletePermission(identifier, permission) }
 
     fun getPermissions(identifier: AccessTokenIdentifier): Set<AccessTokenPermission> =
         identifier.type.getRepository().findAccessTokenPermissionsById(identifier)
 
     fun addRoute(identifier: AccessTokenIdentifier, route: Route): Result<Route, ErrorResponse> =
-        modifyGrants(identifier) { addRoute(identifier, route) }
+        modifyToken(identifier) { addRoute(identifier, route) }
 
     fun deleteRoute(identifier: AccessTokenIdentifier, route: Route): Result<Unit, ErrorResponse> =
-        modifyGrants(identifier) { deleteRoute(identifier, route) }
+        modifyToken(identifier) { deleteRoute(identifier, route) }
+
+    fun replaceRoute(id: AccessTokenIdentifier, path: String, permissions: Set<RoutePermission>): Result<Unit, ErrorResponse> =
+        modifyToken(id) { replaceRoute(id, path, permissions) }
 
     fun deleteRoutesByPath(identifier: AccessTokenIdentifier, path: String): Result<Unit, ErrorResponse> =
-        modifyGrants(identifier) { deleteRoutesByPath(identifier, path) }
+        modifyToken(identifier) { deleteRoutesByPath(identifier, path) }
 
     fun getRoutes(id: AccessTokenIdentifier): Set<Route> =
         id.type.getRepository().findAccessTokenRoutesById(id)
@@ -230,47 +222,31 @@ class AccessTokenFacade internal constructor(
         return if (result.isErr && result.error.status == 404) null else result.get()
     }
 
-    fun updateTokenDetails(updatedToken: AccessTokenDto): Result<AccessTokenDto, ErrorResponse> =
-        tokenStorage("rename") {
-            val validation = AccessToken.validateName(updatedToken.name)
-            if (validation.isErr) return@tokenStorage validation.error.asError()
-            val current = getRawAccessTokenById(updatedToken.identifier) ?: return@tokenStorage notFoundError("Token not found")
-            val updated = current.copy(
-                name = updatedToken.name,
-                createdAt = updatedToken.createdAt,
-                description = updatedToken.description
-            )
-            saveUpdatedToken(updated).map { it.toDto() }
-        }
+    fun renameToken(id: AccessTokenIdentifier, name: String): Result<AccessTokenDto, ErrorResponse> =
+        modifyToken(id) { updateToken(id, UpdateAccessTokenRequest(name = name)) }
+            .map { it.toDto() }
 
-    private fun saveUpdatedToken(token: AccessToken): Result<AccessToken, ErrorResponse> =
-        token.identifier.type.getRepository().saveToken(token)
-            .peek { notifyTokenChange(it.identifier, UPDATED) }
+    fun updateTokenDetails(updatedToken: AccessTokenDto): Result<AccessTokenDto, ErrorResponse> {
+        val request = UpdateAccessTokenRequest(
+            name = updatedToken.name,
+            createdAt = updatedToken.createdAt,
+            description = updatedToken.description
+        )
 
-    fun deleteToken(id: AccessTokenIdentifier): Result<Unit, ErrorResponse> =
-        tokenStorage("delete") {
-            getRawAccessTokenById(id)
-                ?.let { removeToken(id) }
-                ?.asSuccess()
-                ?: notFoundError("Token not found")
-        }
-
-    private fun removeToken(id: AccessTokenIdentifier) {
-        id.type.getRepository().deleteAccessToken(id)
-        notifyTokenChange(id, REMOVED)
+        return modifyToken(updatedToken.identifier) { updateToken(updatedToken.identifier, request) }
+            .map { it.toDto() }
     }
 
-    fun regenerateAccessToken(accessTokenDto: AccessTokenDto, secret: String?, secretType: SecretType = RAW): Result<String, ErrorResponse> =
-        tokenStorage("regenerate") {
-            val rawSecret = secret ?: generateSecret()
-            val encodedSecret = rawSecret.letIf(secretType == RAW) { AccessTokenSecurityProvider.encodeSecret(it) } // encode if not already encoded
+    fun deleteToken(id: AccessTokenIdentifier): Result<Unit, ErrorResponse> =
+        modifyToken(id, REMOVED) { deleteAccessToken(id) }
 
-            getRawAccessTokenById(accessTokenDto.identifier)
-                ?.copy(encryptedSecret = encodedSecret)
-                ?.let { saveUpdatedToken(it) }
-                ?.map { rawSecret }
-                ?: notFoundError("Token not found")
-        }
+    fun regenerateAccessToken(accessTokenDto: AccessTokenDto, secret: String?, secretType: SecretType = RAW): Result<String, ErrorResponse> {
+        val rawSecret = secret ?: generateSecret()
+        val encodedSecret = rawSecret.letIf(secretType == RAW) { AccessTokenSecurityProvider.encodeSecret(it) } // encode if not already encoded
+
+        return modifyToken(accessTokenDto.identifier) { updateSecret(accessTokenDto.identifier, encodedSecret) }
+            .map { rawSecret }
+    }
 
     internal fun findActiveToken(id: AccessTokenIdentifier): AccessToken? =
         getRawAccessTokenById(id)?.takeUnless { it.isExpired(clock.instant()) }
@@ -302,12 +278,14 @@ class AccessTokenFacade internal constructor(
     fun count(): Long =
         temporaryRepository.countAccessTokens() + persistentRepository.countAccessTokens()
 
-    private fun <T> modifyGrants(
+    private inline fun <T> modifyToken(
         identifier: AccessTokenIdentifier,
+        kind: Kind = UPDATED,
         block: AccessTokenRepository.() -> Result<T, ErrorResponse>
     ): Result<T, ErrorResponse> =
-        tokenStorage("update") { identifier.type.getRepository().block() }
-            .peek { notifyTokenChange(identifier, UPDATED) }
+        identifier.type.getRepository()
+            .block()
+            .peek { notifyTokenChange(identifier, kind) }
 
     private fun notifyTokenChange(identifier: AccessTokenIdentifier, kind: Kind) {
         val event = lifecycleEvents.emitEvent(AccessTokenLifecycleEvent(identifier, kind))

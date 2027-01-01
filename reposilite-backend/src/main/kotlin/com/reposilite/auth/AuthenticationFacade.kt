@@ -55,7 +55,7 @@ class AuthenticationFacade internal constructor(
     private val authenticators: SortedSet<Authenticator>,
     private val accessTokenFacade: AccessTokenFacade,
     private val bruteForceProtectionSettings: Reference<BruteForceProtectionSettings>,
-    private val clock: Clock = Clock.systemUTC(),
+    private val clock: Clock,
     private val ticker: Ticker = Ticker.systemTicker()
 ) : Journalist, Facade {
 

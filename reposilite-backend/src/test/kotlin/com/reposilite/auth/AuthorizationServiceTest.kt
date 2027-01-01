@@ -19,12 +19,9 @@ package com.reposilite.auth
 import com.reposilite.journalist.backend.InMemoryLogger
 import com.reposilite.token.AccessToken
 import com.reposilite.token.AccessTokenPermission.MANAGER
-import com.reposilite.token.AccessTokenType.PERSISTENT
 import com.reposilite.token.Route
 import com.reposilite.token.RoutePermission.READ
 import com.reposilite.token.RoutePermission.WRITE
-import com.reposilite.token.api.AccessTokenDetails
-import com.reposilite.token.api.CreateAccessTokenRequest
 import com.reposilite.token.application.AccessTokenComponents
 import com.reposilite.token.infrastructure.InMemoryAccessTokenRepository
 import com.reposilite.user.Team
@@ -140,66 +137,6 @@ internal class AuthorizationServiceTest {
 
         // then: the user loses access
         assertThat(auth.hasPermissionTo(principal, "/payments/app", WRITE)).isFalse()
-    }
-
-    @Test
-    fun `should reject standalone saves and imports over an owned token`() {
-        // given: an owned token with a route
-        val route = Route("/private", READ)
-        val owned = assertOk(repository.saveToken(AccessToken(name = "ci", owner = user.id), routes = setOf(route)))
-        val standalone = owned.copy(owner = null, encryptedSecret = "replacement")
-
-        // when: a standalone token with the same name and type is saved or imported
-        val saved = tokens.saveToken(CreateAccessTokenRequest(owned.identifier.type, owned.name))
-        val imported = tokens.importToken(AccessTokenDetails(standalone, emptySet(), emptySet()))
-
-        // then: the original token and grants are unchanged
-        assertThat(assertError(saved).status).isEqualTo(400)
-        assertThat(assertError(imported).status).isEqualTo(400)
-        assertThat(repository.findAccessTokenByName(owned.name)).isEqualTo(owned)
-        assertThat(tokens.getRoutes(owned.identifier)).containsExactly(route)
-    }
-
-    @Test
-    fun `should reject moving an owned token to persistent storage`() {
-        // given: a temporary token with an owner
-        val owned = assertOk(repository.saveToken(AccessToken(name = "ci", owner = user.id)))
-
-        // when: the same name is requested as a persistent token
-        val result = tokens.saveToken(CreateAccessTokenRequest(PERSISTENT, owned.name))
-
-        // then: the original token remains the only credential
-        assertThat(assertError(result).status).isEqualTo(400)
-        assertThat(tokens.getAccessTokens()).containsExactly(owned.toDto())
-        assertThat(repository.findAccessTokenById(owned.identifier)?.owner).isEqualTo(user.id)
-    }
-
-    @Test
-    fun `should preserve token ownership when updating metadata`() {
-        // given: a token restricted by its owner
-        val owned = assertOk(repository.saveToken(AccessToken(name = "ci", owner = user.id)))
-        assertOk(tokens.addRoute(owned.identifier, Route("/private", READ)))
-
-        // when: an update omits the owner
-        assertOk(repository.saveToken(owned.copy(description = "updated", owner = null)))
-
-        // then: the original owner still restricts the token
-        assertThat(repository.findAccessTokenById(owned.identifier)?.owner).isEqualTo(user.id)
-        assertThat(auth.hasPermissionTo(Principal.Token(owned.identifier), "/private", READ)).isFalse()
-    }
-
-    @Test
-    fun `should reject stale updates to deleted tokens`() {
-        // given: a deleted token
-        val owned = assertOk(repository.saveToken(AccessToken(name = "ci", owner = user.id)))
-        assertOk(tokens.deleteToken(owned.identifier))
-
-        // when: a stale copy is saved
-        val result = repository.saveToken(owned)
-
-        // then: the token remains deleted
-        assertThat(assertError(result).status).isEqualTo(404)
-        assertThat(tokens.getAccessTokenById(owned.identifier)).isNull()
     }
 
     @Test

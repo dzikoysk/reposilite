@@ -55,7 +55,8 @@ internal class AccessTokenPlugin : ReposilitePlugin() {
         ).accessTokenFacade()
 
         parameters().tokens.forEach { request ->
-            accessTokenFacade.saveToken(request.copy(permissions = request.permissions + MANAGER))
+            accessTokenFacade
+                .saveToken(request.copy(permissions = request.permissions + MANAGER))
                 .orThrow { IllegalStateException("Cannot initialize token '${request.name}': ${it.message}") }
         }
 

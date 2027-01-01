@@ -16,6 +16,8 @@
 
 package com.reposilite.token.api
 
+import com.reposilite.shared.ErrorResponse
+import com.reposilite.token.AccessToken
 import com.reposilite.token.AccessTokenPermission
 import com.reposilite.token.AccessTokenType
 import com.reposilite.token.Route
@@ -23,7 +25,9 @@ import com.reposilite.token.RoutePermission
 import com.reposilite.token.api.SecretType.RAW
 import io.javalin.openapi.OpenApiDescription
 import io.javalin.openapi.OpenApiName
+import panda.std.Result
 import java.time.Instant
+import java.time.LocalDate
 
 enum class SecretType {
     RAW,
@@ -95,4 +99,15 @@ data class UpdateAccessTokenRequest(
     val routes: Set<CreateAccessTokenRequest.Route>? = null,
     val expiresAt: Instant? = null,
     val updateExpiresAt: Boolean = false,
-)
+    val name: String? = null,
+    val createdAt: LocalDate? = null,
+) {
+    internal fun validate(): Result<Unit, ErrorResponse> {
+        val validation = Route.validatePaths(routes.orEmpty().asSequence().map { it.path })
+        if (validation.isErr || name == null) {
+            return validation
+        }
+
+        return AccessToken.validateName(name)
+    }
+}

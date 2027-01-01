@@ -29,9 +29,11 @@ import com.reposilite.user.application.UserComponents
 import org.junit.jupiter.api.BeforeEach
 import panda.std.reactive.MutableReference
 import panda.std.reactive.toMutableReference
+import java.time.Clock
 
 internal abstract class AuthenticationSpecification : AccessTokenSpecification() {
 
+    protected val clock: Clock = Clock.systemUTC()
     protected val userFacade = UserComponents().userFacade()
     protected val failureFacade = FailureFacade(logger)
     protected val ldapConfiguration = LdapSettings().toMutableReference()
@@ -46,16 +48,18 @@ internal abstract class AuthenticationSpecification : AccessTokenSpecification()
             journalist = logger,
             authenticators = sortedSetOf(
                 Authenticator.priorityComparator,
-                BasicAuthenticator(accessTokenFacade),
+                BasicAuthenticator(accessTokenFacade, clock),
                 LdapAuthenticator(
                     journalist = logger,
                     ldapSettings = ldapConfiguration,
                     accessTokenFacade = accessTokenFacade,
-                    failureFacade = failureFacade
+                    failureFacade = failureFacade,
+                    clock = clock
                 )
             ),
             accessTokenFacade = accessTokenFacade,
-            bruteForceProtectionSettings = bruteForceProtectionSettings
+            bruteForceProtectionSettings = bruteForceProtectionSettings,
+            clock = clock
         )
     }
 

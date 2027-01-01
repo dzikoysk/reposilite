@@ -24,8 +24,11 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import panda.std.ResultAssertions.assertError
 import panda.std.ResultAssertions.assertOk
+import java.time.Clock
 
 internal class BasicAuthenticatorTest : AccessTokenSpecification() {
+
+    private val authenticator = BasicAuthenticator(accessTokenFacade, Clock.systemUTC())
 
     @Test
     fun `should reject stored whitespace-only token secrets`() {
@@ -35,7 +38,7 @@ internal class BasicAuthenticatorTest : AccessTokenSpecification() {
         assertThat(accessTokenFacade.secretMatches(token.identifier, secret)).isTrue()
 
         // when: authentication is requested with that secret
-        val authenticationResult = BasicAuthenticator(accessTokenFacade).authenticate(
+        val authenticationResult = authenticator.authenticate(
             Credentials(
                 ip = "host",
                 name = "Alice Cullen",
@@ -56,7 +59,7 @@ internal class BasicAuthenticatorTest : AccessTokenSpecification() {
         assertThat(accessTokenFacade.secretMatches(token.identifier, password)).isTrue()
 
         // when: authentication is requested with the equivalent password
-        val authenticationResult = BasicAuthenticator(accessTokenFacade).authenticate(
+        val authenticationResult = authenticator.authenticate(
             Credentials(
                 ip = "host",
                 name = "Alice Cullen",
@@ -75,7 +78,7 @@ internal class BasicAuthenticatorTest : AccessTokenSpecification() {
         val token = createToken("Alice Cullen", secret)
 
         // when: authentication is requested with that secret
-        val authenticationResult = BasicAuthenticator(accessTokenFacade).authenticate(
+        val authenticationResult = authenticator.authenticate(
             Credentials(
                 ip = "host",
                 name = "Alice Cullen",

@@ -22,6 +22,8 @@ import com.reposilite.console.CommandStatus.FAILED
 import com.reposilite.console.CommandStatus.SUCCEEDED
 import com.reposilite.journalist.backend.InMemoryLogger
 import com.reposilite.shared.ErrorResponse
+import com.reposilite.shared.internalServerError
+import com.reposilite.token.api.AccessTokenLifecycleEvent
 import com.reposilite.token.application.AccessTokenComponents
 import com.reposilite.token.infrastructure.ChModCommand
 import com.reposilite.token.infrastructure.ChNameCommand
@@ -35,7 +37,6 @@ import org.junit.jupiter.api.Test
 import panda.std.Result
 import panda.std.ResultAssertions.assertOk
 import picocli.CommandLine
-import java.sql.SQLException
 
 internal class AccessTokenCommandTest {
 
@@ -51,6 +52,10 @@ internal class AccessTokenCommandTest {
             storage.deleteAccessToken(accessToken.identifier)
             return storage.saveToken(accessToken, permissions, routes)
         }
+    }
+    private val revoked = object : AccessTokenRepository by storage {
+        override fun findAccessTokenByName(name: String): AccessToken? =
+            storage.findAccessTokenByName(name)?.also { assertOk(storage.deleteAccessToken(it.identifier)) }
     }
     private val components = AccessTokenComponents(logger, database = null)
 
@@ -74,7 +79,7 @@ internal class AccessTokenCommandTest {
     fun `should fail rename when the token is deleted during save`() {
         // given: a token deleted just before the new name is saved
         val token = assertOk(storage.saveToken(AccessToken(name = "ci")))
-        val command = ChNameCommand(components.accessTokenFacade(persistentRepository = repository))
+        val command = ChNameCommand(components.accessTokenFacade(persistentRepository = revoked))
         CommandLine(command).parseArgs("ci", "new")
 
         // when: the command runs
@@ -104,6 +109,27 @@ internal class AccessTokenCommandTest {
     }
 
     @Test
+    fun `should replace only the requested route and publish one update`() {
+        // given: a token with two distinct paths
+        val original = Route("/private", RoutePermission.WRITE)
+        val other = Route("/other", RoutePermission.READ)
+        val token = assertOk(storage.saveToken(AccessToken(name = "ci"), routes = setOf(original, other)))
+        val facade = components.accessTokenFacade(persistentRepository = storage)
+        val events = mutableListOf<AccessTokenLifecycleEvent>()
+        facade.lifecycleEvents.registerEvent<AccessTokenLifecycleEvent> { events.add(it) }
+        val command = RouteAdd(facade)
+        CommandLine(command).parseArgs("ci", "/private", "r")
+
+        // when: the command replaces write access with read access
+        command.execute(context)
+
+        // then: the change is published once and the other path is untouched
+        assertThat(context.status).isEqualTo(SUCCEEDED)
+        assertThat(facade.getRoutes(token.identifier)).containsExactlyInAnyOrder(other, Route("/private", RoutePermission.READ))
+        assertThat(events).containsExactly(AccessTokenLifecycleEvent(token.identifier, AccessTokenLifecycleEvent.Kind.UPDATED))
+    }
+
+    @Test
     fun `should report rejected route additions`() {
         // given: a token and a route exceeding the storage limit
         val token = assertOk(storage.saveToken(AccessToken(name = "ci")))
@@ -123,10 +149,6 @@ internal class AccessTokenCommandTest {
     fun `should report a failed route removal`() {
         // given: a token revoked between the command lookup and removal
         assertOk(storage.saveToken(AccessToken(name = "ci")))
-        val revoked = object : AccessTokenRepository by storage {
-            override fun findAccessTokenByName(name: String): AccessToken? =
-                storage.findAccessTokenByName(name)?.also { storage.deleteAccessToken(it.identifier) }
-        }
         val command = RouteRemove(components.accessTokenFacade(persistentRepository = revoked))
         CommandLine(command).parseArgs("ci", "/private")
 
@@ -143,9 +165,8 @@ internal class AccessTokenCommandTest {
         // given: a repository that cannot delete the token
         val token = assertOk(storage.saveToken(AccessToken(name = "ci")))
         val failing = object : AccessTokenRepository by storage {
-            override fun deleteAccessToken(id: AccessTokenIdentifier) {
-                throw SQLException("Delete failed")
-            }
+            override fun deleteAccessToken(id: AccessTokenIdentifier): Result<Unit, ErrorResponse> =
+                internalServerError("Delete failed")
         }
         val command = RevokeCommand(components.accessTokenFacade(persistentRepository = failing))
         CommandLine(command).parseArgs("ci")

@@ -21,7 +21,6 @@ import com.reposilite.console.CommandStatus.FAILED
 import com.reposilite.console.api.ReposiliteCommand
 import com.reposilite.shared.notFound
 import com.reposilite.token.AccessTokenFacade
-import com.reposilite.token.Route
 import com.reposilite.token.RoutePermission
 import picocli.CommandLine.Command
 import picocli.CommandLine.Parameters
@@ -64,16 +63,12 @@ internal class RouteAdd(private val accessTokenFacade: AccessTokenFacade) : Repo
 
         if (routes.any { entry -> entry.path == route }) {
             context.append("${context.effect { BOLD }}[*] Token $name already has route with path $route, so it will be overridden [*]${context.effect { RESET }}")
-            val removed = accessTokenFacade.deleteRoutesByPath(token.identifier, route)
-            if (removed.isErr) return context.tokenError(name, removed.error)
         }
 
-        for (permission in mappedPermissions) {
-            val added = accessTokenFacade.addRoute(token.identifier, Route(route, permission))
-            if (added.isErr) return context.tokenError(name, added.error)
-        }
-
-        context.append("Route $route has been added to token ${token.name} with permissions $mappedPermissions")
+        accessTokenFacade
+            .replaceRoute(token.identifier, route, mappedPermissions)
+            .peek { context.append("Route $route has been added to token ${token.name} with permissions $mappedPermissions") }
+            .onError { context.tokenError(name, it) }
     }
 
     private fun mapPermissions(): Set<RoutePermission>? =

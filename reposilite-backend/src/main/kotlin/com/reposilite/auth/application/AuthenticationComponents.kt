@@ -27,6 +27,7 @@ import com.reposilite.status.FailureFacade
 import com.reposilite.token.AccessTokenFacade
 import com.reposilite.user.UserFacade
 import panda.std.reactive.Reference
+import java.time.Clock
 import java.util.SortedSet
 
 class AuthenticationComponents(
@@ -34,17 +35,19 @@ class AuthenticationComponents(
     private val accessTokenFacade: AccessTokenFacade,
     private val failureFacade: FailureFacade,
     private val authenticationSettings: Reference<AuthenticationSettings>,
-    private val disableUserPasswordAuthentication: Boolean = false
+    private val disableUserPasswordAuthentication: Boolean = false,
+    private val clock: Clock = Clock.systemUTC()
 ) : PluginComponents {
 
     private fun basicAuthenticator(): BasicAuthenticator =
-        BasicAuthenticator(accessTokenFacade)
+        BasicAuthenticator(accessTokenFacade, clock)
 
     private fun ldapAuthenticator(): LdapAuthenticator =
         LdapAuthenticator(
             journalist = journalist,
             accessTokenFacade = accessTokenFacade,
             failureFacade = failureFacade,
+            clock = clock,
             disableUserPasswordAuthentication = disableUserPasswordAuthentication,
             ldapSettings = authenticationSettings.computed { it.ldap },
         )
@@ -62,7 +65,8 @@ class AuthenticationComponents(
             journalist = journalist,
             authenticators = authenticators(),
             accessTokenFacade = accessTokenFacade,
-            bruteForceProtectionSettings = authenticationSettings.computed { it.bruteForceProtection }
+            bruteForceProtectionSettings = authenticationSettings.computed { it.bruteForceProtection },
+            clock = clock
         )
 
 }

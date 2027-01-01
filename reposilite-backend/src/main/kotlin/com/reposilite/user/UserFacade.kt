@@ -29,7 +29,9 @@ internal class UserFacade(private val repository: UserRepository) : Facade {
 
     fun hasPermissionTo(id: UserId, path: String, permission: RoutePermission): Boolean {
         val (user, teams) = repository.findUserWithTeams(id) ?: return false
-        if (!user.enabled) return false
+        if (!user.enabled) {
+            return false
+        }
 
         return user.routes.any { it.hasPermissionTo(path, permission) } ||
             teams.any { team -> team.routes.any { it.hasPermissionTo(path, permission) } }

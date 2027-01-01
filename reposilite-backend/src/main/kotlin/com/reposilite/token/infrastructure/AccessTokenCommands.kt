@@ -143,7 +143,8 @@ internal class ChNameCommand(private val accessTokenFacade: AccessTokenFacade) :
     override fun execute(context: CommandContext) {
         val token = accessTokenFacade.getAccessToken(name) ?: return context.tokenError(name, notFound())
 
-        accessTokenFacade.updateTokenDetails(token.copy(name = updatedName))
+        accessTokenFacade
+            .renameToken(token.identifier, updatedName)
             .peek { context.append("Token name has been changed from '$name' to '$updatedName'") }
             .onError { context.tokenError(name, it) }
     }

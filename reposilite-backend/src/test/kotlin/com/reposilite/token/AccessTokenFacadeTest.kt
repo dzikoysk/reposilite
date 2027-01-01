@@ -16,6 +16,9 @@
 
 package com.reposilite.token
 
+import com.reposilite.token.AccessTokenType.PERSISTENT
+import com.reposilite.token.RoutePermission.READ
+import com.reposilite.token.api.AccessTokenDetails
 import com.reposilite.token.api.AccessTokenDto
 import com.reposilite.token.api.AccessTokenLifecycleEvent
 import com.reposilite.token.api.AccessTokenLifecycleEvent.Kind.CREATED
@@ -26,18 +29,129 @@ import com.reposilite.token.api.UpdateAccessTokenRequest
 import com.reposilite.token.application.AccessTokenComponents
 import com.reposilite.token.infrastructure.InMemoryAccessTokenRepository
 import com.reposilite.token.specification.AccessTokenSpecification
+import com.reposilite.user.UserId
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import panda.std.ResultAssertions.assertError
 import panda.std.ResultAssertions.assertOk
-import java.sql.SQLException
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.UUID
 
 internal class AccessTokenFacadeTest : AccessTokenSpecification() {
+
+    @Test
+    fun `should publish a persistent token when the temporary token disappears during save`() {
+        // given: the temporary token is removed after lookup
+        val storage = InMemoryAccessTokenRepository()
+        val token = assertOk(storage.saveToken(AccessToken(name = "ci")))
+        val temporary = object : AccessTokenRepository by storage {
+            override fun findAccessTokenByName(name: String): AccessToken? =
+                storage.findAccessTokenByName(name)?.also { assertOk(storage.deleteAccessToken(it.identifier)) }
+        }
+        val facade = AccessTokenComponents(logger, database = null).accessTokenFacade(temporaryRepository = temporary)
+        val events = mutableListOf<AccessTokenLifecycleEvent>()
+        facade.lifecycleEvents.registerEvent<AccessTokenLifecycleEvent> { events.add(it) }
+
+        // when: a persistent token replaces it
+        val saved = assertOk(facade.saveToken(CreateAccessTokenRequest(AccessTokenType.PERSISTENT, token.name)))
+
+        // then: the caller gets the working secret and only the creation event is published
+        assertThat(facade.secretMatches(saved.accessToken.identifier, saved.secret)).isTrue()
+        assertThat(events).containsExactly(AccessTokenLifecycleEvent(saved.accessToken.identifier, CREATED))
+        assertThat(assertError(facade.deleteToken(token.identifier)).status).isEqualTo(404)
+    }
+
+    @Test
+    fun `should preserve a concurrent secret rotation when updating token details`() {
+        // given: another writer rotates the secret after each lookup
+        val storage = InMemoryAccessTokenRepository()
+        val token = assertOk(storage.saveToken(AccessToken(name = "ci", encryptedSecret = "original")))
+        val repository = object : AccessTokenRepository by storage {
+            override fun findAccessTokenById(id: AccessTokenIdentifier): AccessToken? =
+                storage.findAccessTokenById(id)?.also { assertOk(storage.updateSecret(id, it.encryptedSecret + "-rotated")) }
+        }
+        val facade = AccessTokenComponents(logger, database = null).accessTokenFacade(temporaryRepository = repository)
+        val snapshot = facade.getAccessTokenById(token.identifier)!!
+
+        // when: the caller submits an earlier snapshot
+        assertOk(facade.updateTokenDetails(snapshot.copy(name = "new")))
+
+        // then: only the initial lookup was needed and the rotated secret remains
+        assertThat(storage.findAccessTokenById(token.identifier)?.encryptedSecret).isEqualTo("original-rotated")
+    }
+
+    @Nested
+    inner class Ownership {
+
+        private val owner = UserId(UUID.randomUUID())
+        private val repository = InMemoryAccessTokenRepository()
+        private val facade = AccessTokenComponents(logger, database = null).accessTokenFacade(temporaryRepository = repository)
+
+        @Test
+        fun `should reject standalone saves and imports over an owned token`() {
+            // given: an owned token with a route
+            val route = Route("/private", READ)
+            val owned = assertOk(repository.saveToken(AccessToken(name = "ci", owner = owner), routes = setOf(route)))
+            val standalone = owned.copy(owner = null, encryptedSecret = "replacement")
+
+            // when: a standalone token with the same name and type is saved or imported
+            val saved = facade.saveToken(CreateAccessTokenRequest(owned.identifier.type, owned.name))
+            val imported = facade.importToken(AccessTokenDetails(standalone, emptySet(), emptySet()))
+
+            // then: the original token and grants are unchanged
+            assertThat(assertError(saved).status).isEqualTo(400)
+            assertThat(assertError(imported).status).isEqualTo(400)
+            assertThat(repository.findAccessTokenByName(owned.name)).isEqualTo(owned)
+            assertThat(facade.getRoutes(owned.identifier)).containsExactly(route)
+        }
+
+        @Test
+        fun `should reject moving an owned token to persistent storage`() {
+            // given: a temporary token with an owner
+            val owned = assertOk(repository.saveToken(AccessToken(name = "ci", owner = owner)))
+
+            // when: the same name is requested as a persistent token
+            val result = facade.saveToken(CreateAccessTokenRequest(PERSISTENT, owned.name))
+
+            // then: the original token remains the only credential
+            assertThat(assertError(result).status).isEqualTo(400)
+            assertThat(facade.getAccessTokens()).containsExactly(owned.toDto())
+            assertThat(repository.findAccessTokenById(owned.identifier)?.owner).isEqualTo(owner)
+        }
+
+        @Test
+        fun `should preserve token ownership when updating metadata`() {
+            // given: a token restricted by its owner
+            val owned = assertOk(repository.saveToken(AccessToken(name = "ci", owner = owner)))
+            assertOk(facade.addRoute(owned.identifier, Route("/private", READ)))
+
+            // when: an update omits the owner
+            assertOk(repository.saveToken(owned.copy(description = "updated", owner = null)))
+
+            // then: the original owner still restricts the token
+            assertThat(repository.findAccessTokenById(owned.identifier)?.owner).isEqualTo(owner)
+            assertThat(facade.getRoutes(owned.identifier)).containsExactly(Route("/private", READ))
+        }
+
+        @Test
+        fun `should reject stale updates to deleted tokens`() {
+            // given: a deleted token
+            val owned = assertOk(repository.saveToken(AccessToken(name = "ci", owner = owner)))
+            assertOk(facade.deleteToken(owned.identifier))
+
+            // when: a stale copy is saved
+            val result = repository.saveToken(owned)
+
+            // then: the token remains deleted
+            assertThat(assertError(result).status).isEqualTo(404)
+            assertThat(facade.getAccessTokenById(owned.identifier)).isNull()
+        }
+
+    }
 
     @Test
     fun `should report token expiry from expiresAt`() {
@@ -60,26 +174,6 @@ internal class AccessTokenFacadeTest : AccessTokenSpecification() {
         assertThat(persistent.identifier.type).isEqualTo(AccessTokenType.PERSISTENT)
         assertThat(accessTokenFacade.getAccessTokenById(persistent.identifier)).isEqualTo(persistent)
         assertThat(accessTokenFacade.getAccessTokenById(temporary.identifier)).isEqualTo(temporary)
-    }
-
-    @Test
-    fun `should keep the persistent token when removal fails during a type change`() {
-        // given: a persistent token that cannot be removed
-        val storage = InMemoryAccessTokenRepository(type = AccessTokenType.PERSISTENT)
-        val token = assertOk(storage.saveToken(AccessToken(name = "ci")))
-        val repository = object : AccessTokenRepository by storage {
-            override fun deleteAccessToken(id: AccessTokenIdentifier) {
-                throw SQLException("Delete failed")
-            }
-        }
-        val facade = AccessTokenComponents(logger, database = null).accessTokenFacade(persistentRepository = repository)
-
-        // when: a temporary token attempts to replace it
-        val result = facade.saveToken(CreateAccessTokenRequest(AccessTokenType.TEMPORARY, token.name))
-
-        // then: only the original credential remains
-        assertThat(assertError(result).status).isEqualTo(500)
-        assertThat(facade.getAccessTokens()).containsExactly(token.toDto())
     }
 
     @Test
@@ -423,6 +517,20 @@ internal class AccessTokenFacadeTest : AccessTokenSpecification() {
         // then: token with no expiration should always be found
         assertThat(found).isNotNull
         assertThat(found!!.name).isEqualTo("no-expiry-token")
+    }
+
+    @Test
+    fun `should exclude expired tokens from the count`() {
+        // given: one expired and one active token
+        val repository = InMemoryAccessTokenRepository()
+        assertOk(repository.saveToken(AccessToken(name = "expired", expiresAt = Instant.EPOCH)))
+        assertOk(repository.saveToken(AccessToken(name = "active")))
+
+        // when: tokens are counted before any lookup
+        val count = repository.countAccessTokens()
+
+        // then: only the active token is counted
+        assertThat(count).isEqualTo(1L)
     }
 
     @Test

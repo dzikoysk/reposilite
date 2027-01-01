@@ -17,6 +17,7 @@
 package com.reposilite.auth
 
 import com.reposilite.token.AccessTokenFacade
+import com.reposilite.token.AccessTokenIdentifier
 import com.reposilite.token.RoutePermission
 import com.reposilite.user.UserFacade
 
@@ -28,13 +29,14 @@ internal class AuthorizationService(
     fun hasPermissionTo(principal: Principal, path: String, permission: RoutePermission): Boolean =
         when (principal) {
             is Principal.User -> users.hasPermissionTo(principal.id, path, permission)
-            is Principal.Token -> tokens.findActiveToken(principal.id)?.let { token ->
-                when (val owner = token.owner) {
-                    null -> tokens.hasRoutePermission(token.identifier, path, permission)
-                    else -> tokens.hasExplicitRoute(token.identifier, path, permission) &&
-                        users.hasPermissionTo(owner, path, permission)
-                }
-            } ?: false
+            is Principal.Token -> hasPermissionTo(principal.id, path, permission)
         }
+
+    private fun hasPermissionTo(id: AccessTokenIdentifier, path: String, permission: RoutePermission): Boolean {
+        val token = tokens.findActiveToken(id) ?: return false
+        val owner = token.owner ?: return tokens.hasRoutePermission(id, path, permission)
+
+        return tokens.hasExplicitRoute(id, path, permission) && users.hasPermissionTo(owner, path, permission)
+    }
 
 }
