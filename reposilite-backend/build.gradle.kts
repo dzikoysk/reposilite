@@ -107,7 +107,7 @@ dependencies {
 
     implementation("com.github.ben-manes.caffeine:caffeine:3.3.1")
 
-    val exposed = "1.6.1"
+    val exposed = "1.6.2"
     api("org.jetbrains.exposed:exposed-core:$exposed")
     api("org.jetbrains.exposed:exposed-dao:$exposed")
     api("org.jetbrains.exposed:exposed-jdbc:$exposed")
