@@ -122,7 +122,7 @@ dependencies {
     implementation("com.mysql:mysql-connector-j:26.10.0") {
         exclude(group = "com.google.protobuf", module = "protobuf-java")
     }
-    implementation("com.google.protobuf:protobuf-java:4.36.2")
+    implementation("com.google.protobuf:protobuf-java:4.37.1")
 
     val jackson = "2.23.0"
     kapt(platform("com.fasterxml.jackson:jackson-bom:$jackson"))
