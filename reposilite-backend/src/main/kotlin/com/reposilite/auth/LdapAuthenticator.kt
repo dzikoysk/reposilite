@@ -32,6 +32,7 @@ import com.reposilite.status.FailureFacade
 import com.reposilite.token.AccessTokenFacade
 import com.reposilite.token.api.AccessTokenDto
 import com.reposilite.token.api.CreateAccessTokenRequest
+import java.time.Clock
 import java.util.Hashtable
 import javax.naming.Context.INITIAL_CONTEXT_FACTORY
 import javax.naming.Context.PROVIDER_URL
@@ -63,6 +64,7 @@ internal class LdapAuthenticator(
     private val ldapSettings: Reference<LdapSettings>,
     private val accessTokenFacade: AccessTokenFacade,
     private val failureFacade: FailureFacade,
+    private val clock: Clock,
     private val disableUserPasswordAuthentication: Boolean = false,
 ) : Authenticator {
 
@@ -116,15 +118,15 @@ internal class LdapAuthenticator(
 
     private fun getOrCreateAccessToken(name: String): Result<AccessTokenDto, ErrorResponse> {
         val accessToken = accessTokenFacade.getAccessToken(name)
-            ?: accessTokenFacade.createAccessToken(
+            ?: return accessTokenFacade.saveToken(
                 CreateAccessTokenRequest(
                     type = ldapSettings.map { it.userType },
                     name = name
                 )
-            ).accessToken
+            ).map { it.accessToken }
 
         return when {
-            accessToken.isExpired() -> unauthorizedError("Invalid authorization credentials")
+            accessToken.isExpired(clock.instant()) -> unauthorizedError("Invalid authorization credentials")
             else -> accessToken.asSuccess()
         }
     }

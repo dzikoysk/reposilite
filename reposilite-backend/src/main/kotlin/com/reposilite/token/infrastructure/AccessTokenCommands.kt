@@ -19,10 +19,13 @@ package com.reposilite.token.infrastructure
 import com.reposilite.console.CommandContext
 import com.reposilite.console.CommandStatus.FAILED
 import com.reposilite.console.api.ReposiliteCommand
+import com.reposilite.shared.ErrorResponse
+import com.reposilite.shared.notFound
 import com.reposilite.token.AccessTokenFacade
 import com.reposilite.token.AccessTokenPermission
 import com.reposilite.token.AccessTokenType.PERSISTENT
 import com.reposilite.token.api.CreateAccessTokenRequest
+import com.reposilite.token.api.UpdateAccessTokenRequest
 import picocli.CommandLine.Command
 import picocli.CommandLine.Option
 import picocli.CommandLine.Parameters
@@ -74,23 +77,14 @@ internal class KeygenCommand(private val accessTokenFacade: AccessTokenFacade) :
     override fun execute(context: CommandContext) {
         val mappedPermissions = mapPermissions(context, permissions) ?: return
 
-        if (name.contains(":")) {
-            context.status = FAILED
-            context.append("Token name cannot contain ':' character")
-            return
-        }
-
-        val response = accessTokenFacade.createAccessToken(
+        val response = accessTokenFacade.saveToken(
             CreateAccessTokenRequest(
                 type = PERSISTENT,
                 name = name,
-                secret = secret
+                secret = secret,
+                permissions = mappedPermissions
             )
-        )
-
-        mappedPermissions.forEach {
-            accessTokenFacade.addPermission(response.accessToken.identifier, it)
-        }
+        ).onError { context.tokenError(name, it) }.orNull() ?: return
 
         if (silent) {
             context.append("Generated new access token for $name with '$permissions' permissions.")
@@ -114,16 +108,9 @@ internal class ChModCommand(private val accessTokenFacade: AccessTokenFacade) : 
     override fun execute(context: CommandContext) {
         val mappedPermissions = mapPermissions(context, permissions) ?: return
 
-        accessTokenFacade.getAccessToken(name)
-            ?.let { token ->
-                AccessTokenPermission.entries.forEach { accessTokenFacade.deletePermission(token.identifier, it) }
-                mappedPermissions.forEach { accessTokenFacade.addPermission(token.identifier, it) }
-                context.append("Permissions have been changed from to '$permissions'")
-            }
-            ?: run {
-                context.status = FAILED
-                context.append("Token '$name' not found")
-            }
+        accessTokenFacade.updateAccessToken(name, UpdateAccessTokenRequest(permissions = mappedPermissions))
+            .peek { context.append("Permissions have been changed to '$permissions'") }
+            .onError { context.tokenError(name, it) }
     }
 
 }
@@ -154,15 +141,12 @@ internal class ChNameCommand(private val accessTokenFacade: AccessTokenFacade) :
     private lateinit var updatedName: String
 
     override fun execute(context: CommandContext) {
-        accessTokenFacade.getAccessToken(name)
-            ?.let {
-                accessTokenFacade.updateToken(it.copy(name = updatedName))
-                context.append("Token name has been changed from '$name' to '$updatedName'")
-            }
-            ?: run {
-                context.status = FAILED
-                context.append("Token '$name' not found")
-            }
+        val token = accessTokenFacade.getAccessToken(name) ?: return context.tokenError(name, notFound())
+
+        accessTokenFacade
+            .renameToken(token.identifier, updatedName)
+            .peek { context.append("Token name has been changed from '$name' to '$updatedName'") }
+            .onError { context.tokenError(name, it) }
     }
 
 }
@@ -174,8 +158,11 @@ internal class RevokeCommand(private val accessTokenFacade: AccessTokenFacade) :
     private lateinit var name: String
 
     override fun execute(context: CommandContext) {
-        accessTokenFacade.getAccessToken(name)?.also { accessTokenFacade.deleteToken(it.identifier) }
-        context.append("Token for '$name' has been revoked")
+        val token = accessTokenFacade.getAccessToken(name) ?: return context.tokenError(name, notFound())
+
+        accessTokenFacade.deleteToken(token.identifier)
+            .peek { context.append("Token for '$name' has been revoked") }
+            .onError { context.tokenError(name, it) }
     }
 
 }
@@ -196,25 +183,22 @@ internal class RegenerateCommand(private val accessTokenFacade: AccessTokenFacad
         get() = secret != null
 
     override fun execute(context: CommandContext) {
-        accessTokenFacade.getAccessToken(name)
-            ?.also { token ->
-                accessTokenFacade.regenerateAccessToken(token, secret)
-                    .peek {
-                        if (silent) {
-                            context.append("Secret for '$name' has been regenerated")
-                        } else {
-                            context.append("New secret for '$name': $it")
-                        }
-                    }
-                    .onError {
-                        context.status = FAILED
-                        context.append("Token '$name' not found")
-                    }
+        val token = accessTokenFacade.getAccessToken(name) ?: return context.tokenError(name, notFound())
+
+        accessTokenFacade.regenerateAccessToken(token, secret)
+            .peek {
+                if (silent) {
+                    context.append("Secret for '$name' has been regenerated")
+                } else {
+                    context.append("New secret for '$name': $it")
+                }
             }
-            ?: run {
-                context.status = FAILED
-                context.append("Token '$name' not found")
-            }
+            .onError { context.tokenError(name, it) }
     }
 
+}
+
+internal fun CommandContext.tokenError(name: String, error: ErrorResponse) {
+    status = FAILED
+    append(if (error.status == 404) "Token '$name' not found" else error.message)
 }

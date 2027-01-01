@@ -76,8 +76,7 @@ You can do this using `token-export <file>` and `token-import <file>` commands a
 
 ```bash
 $ token-export tokens.json
-3 token(s) found.
-All tokens have been exported to $working-directory/tokens.json in JSON format.
+Standalone tokens have been exported to $working-directory/tokens.json in JSON format.
 ```
 
 By default Reposilite puts the file in your working directory, but you can also specify an absolute path.

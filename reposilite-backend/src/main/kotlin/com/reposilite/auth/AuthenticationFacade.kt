@@ -31,6 +31,7 @@ import com.reposilite.shared.notFoundError
 import com.reposilite.shared.unauthorizedError
 import com.reposilite.token.AccessTokenFacade
 import com.reposilite.token.AccessTokenIdentifier
+import com.reposilite.token.RoutePermission
 import com.reposilite.token.api.AccessTokenDto
 import com.reposilite.token.api.AccessTokenLifecycleEvent
 import panda.std.Result
@@ -48,12 +49,13 @@ private data class FailedAttempt(
     val firstFailureMillis: Long
 )
 
-class AuthenticationFacade(
+class AuthenticationFacade internal constructor(
+    private val authorization: AuthorizationService,
     private val journalist: Journalist,
     private val authenticators: SortedSet<Authenticator>,
     private val accessTokenFacade: AccessTokenFacade,
-    private val bruteForceProtectionSettings: Reference<BruteForceProtectionSettings> = Reference.reference(BruteForceProtectionSettings()),
-    private val clock: Clock = Clock.systemUTC(),
+    private val bruteForceProtectionSettings: Reference<BruteForceProtectionSettings>,
+    private val clock: Clock,
     private val ticker: Ticker = Ticker.systemTicker()
 ) : Journalist, Facade {
 
@@ -73,6 +75,9 @@ class AuthenticationFacade(
             .expireAfterWrite(1, HOURS)
             .build()
     }
+
+    internal fun hasPermissionTo(principal: Principal, path: String, permission: RoutePermission): Boolean =
+        authorization.hasPermissionTo(principal, path, permission)
 
     fun registerAuthenticator(authenticator: Authenticator) {
         this.authenticators.add(authenticator)

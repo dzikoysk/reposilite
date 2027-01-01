@@ -18,13 +18,16 @@ package com.reposilite.auth.application
 
 import com.reposilite.auth.AuthenticationFacade
 import com.reposilite.auth.Authenticator
+import com.reposilite.auth.AuthorizationService
 import com.reposilite.auth.BasicAuthenticator
 import com.reposilite.auth.LdapAuthenticator
 import com.reposilite.journalist.Journalist
 import com.reposilite.plugin.api.PluginComponents
 import com.reposilite.status.FailureFacade
 import com.reposilite.token.AccessTokenFacade
+import com.reposilite.user.UserFacade
 import panda.std.reactive.Reference
+import java.time.Clock
 import java.util.SortedSet
 
 class AuthenticationComponents(
@@ -32,17 +35,19 @@ class AuthenticationComponents(
     private val accessTokenFacade: AccessTokenFacade,
     private val failureFacade: FailureFacade,
     private val authenticationSettings: Reference<AuthenticationSettings>,
-    private val disableUserPasswordAuthentication: Boolean = false
+    private val disableUserPasswordAuthentication: Boolean = false,
+    private val clock: Clock = Clock.systemUTC()
 ) : PluginComponents {
 
     private fun basicAuthenticator(): BasicAuthenticator =
-        BasicAuthenticator(accessTokenFacade)
+        BasicAuthenticator(accessTokenFacade, clock)
 
     private fun ldapAuthenticator(): LdapAuthenticator =
         LdapAuthenticator(
             journalist = journalist,
             accessTokenFacade = accessTokenFacade,
             failureFacade = failureFacade,
+            clock = clock,
             disableUserPasswordAuthentication = disableUserPasswordAuthentication,
             ldapSettings = authenticationSettings.computed { it.ldap },
         )
@@ -54,12 +59,14 @@ class AuthenticationComponents(
             ldapAuthenticator()
         )
 
-    fun authenticationFacade(authenticators: SortedSet<Authenticator> = authenticators()): AuthenticationFacade =
+    internal fun authenticationFacade(users: UserFacade): AuthenticationFacade =
         AuthenticationFacade(
+            authorization = AuthorizationService(accessTokenFacade, users),
             journalist = journalist,
-            authenticators = authenticators,
+            authenticators = authenticators(),
             accessTokenFacade = accessTokenFacade,
-            bruteForceProtectionSettings = authenticationSettings.computed { it.bruteForceProtection }
+            bruteForceProtectionSettings = authenticationSettings.computed { it.bruteForceProtection },
+            clock = clock
         )
 
 }

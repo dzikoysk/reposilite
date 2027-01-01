@@ -18,18 +18,23 @@ package com.reposilite.auth.specification
 
 import com.reposilite.auth.AuthenticationFacade
 import com.reposilite.auth.Authenticator
+import com.reposilite.auth.AuthorizationService
 import com.reposilite.auth.BasicAuthenticator
 import com.reposilite.auth.LdapAuthenticator
 import com.reposilite.auth.application.BruteForceProtectionSettings
 import com.reposilite.auth.application.LdapSettings
 import com.reposilite.status.FailureFacade
 import com.reposilite.token.specification.AccessTokenSpecification
+import com.reposilite.user.application.UserComponents
 import org.junit.jupiter.api.BeforeEach
 import panda.std.reactive.MutableReference
 import panda.std.reactive.toMutableReference
+import java.time.Clock
 
 internal abstract class AuthenticationSpecification : AccessTokenSpecification() {
 
+    protected val clock: Clock = Clock.systemUTC()
+    protected val userFacade = UserComponents().userFacade()
     protected val failureFacade = FailureFacade(logger)
     protected val ldapConfiguration = LdapSettings().toMutableReference()
     protected val bruteForceProtectionSettings: MutableReference<BruteForceProtectionSettings> = BruteForceProtectionSettings().toMutableReference()
@@ -39,19 +44,22 @@ internal abstract class AuthenticationSpecification : AccessTokenSpecification()
     @BeforeEach
     fun createAuthenticationFacade() {
         this.authenticationFacade = AuthenticationFacade(
+            authorization = AuthorizationService(accessTokenFacade, userFacade),
             journalist = logger,
             authenticators = sortedSetOf(
                 Authenticator.priorityComparator,
-                BasicAuthenticator(accessTokenFacade),
+                BasicAuthenticator(accessTokenFacade, clock),
                 LdapAuthenticator(
                     journalist = logger,
                     ldapSettings = ldapConfiguration,
                     accessTokenFacade = accessTokenFacade,
-                    failureFacade = failureFacade
+                    failureFacade = failureFacade,
+                    clock = clock
                 )
             ),
             accessTokenFacade = accessTokenFacade,
-            bruteForceProtectionSettings = bruteForceProtectionSettings
+            bruteForceProtectionSettings = bruteForceProtectionSettings,
+            clock = clock
         )
     }
 

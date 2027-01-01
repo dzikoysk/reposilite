@@ -16,27 +16,42 @@
 
 package com.reposilite.token
 
+import com.reposilite.shared.ErrorResponse
+import com.reposilite.token.api.UpdateAccessTokenRequest
+import panda.std.Result
+
 interface AccessTokenRepository {
 
-    fun saveAccessToken(accessToken: AccessToken): AccessToken
+    fun saveToken(
+        accessToken: AccessToken,
+        permissions: Set<AccessTokenPermission>? = null,
+        routes: Set<Route>? = null
+    ): Result<AccessToken, ErrorResponse>
 
-    fun deleteAccessToken(id: AccessTokenIdentifier)
+    fun deleteAccessToken(id: AccessTokenIdentifier): Result<Unit, ErrorResponse>
 
     fun findAccessTokenById(id: AccessTokenIdentifier): AccessToken?
 
     fun findAccessTokenByName(name: String): AccessToken?
 
-    fun addPermission(id: AccessTokenIdentifier, permission: AccessTokenPermission): AccessTokenPermission
+    fun updateToken(id: AccessTokenIdentifier, request: UpdateAccessTokenRequest): Result<AccessToken, ErrorResponse>
 
-    fun deletePermission(id: AccessTokenIdentifier, permission: AccessTokenPermission)
+    fun updateSecret(id: AccessTokenIdentifier, encryptedSecret: String): Result<Unit, ErrorResponse>
+
+    fun addPermission(id: AccessTokenIdentifier, permission: AccessTokenPermission): Result<AccessTokenPermission, ErrorResponse>
+
+    fun deletePermission(id: AccessTokenIdentifier, permission: AccessTokenPermission): Result<Unit, ErrorResponse>
 
     fun findAccessTokenPermissionsById(id: AccessTokenIdentifier): Set<AccessTokenPermission>
 
-    fun addRoute(id: AccessTokenIdentifier, route: Route): Route
+    fun addRoute(id: AccessTokenIdentifier, route: Route): Result<Route, ErrorResponse>
 
-    fun deleteRoute(id: AccessTokenIdentifier, route: Route)
+    fun deleteRoute(id: AccessTokenIdentifier, route: Route): Result<Unit, ErrorResponse>
 
-    fun deleteRoutesByPath(id: AccessTokenIdentifier, path: String)
+    fun replaceRoute(id: AccessTokenIdentifier, path: String, permissions: Set<RoutePermission>): Result<Unit, ErrorResponse>
+
+    fun deleteRoutesByPath(id: AccessTokenIdentifier, path: String): Result<Unit, ErrorResponse> =
+        replaceRoute(id, path, emptySet())
 
     fun findAccessTokenRoutesById(id: AccessTokenIdentifier): Set<Route>
 

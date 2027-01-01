@@ -17,9 +17,15 @@ package com.reposilite.token
 
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonFormat
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.reposilite.shared.ErrorResponse
+import com.reposilite.shared.badRequestError
 import com.reposilite.token.AccessTokenType.PERSISTENT
 import com.reposilite.token.api.AccessTokenDto
 import com.reposilite.token.application.AccessTokenPlugin.Companion.MAX_TOKEN_NAME
+import com.reposilite.user.UserId
+import panda.std.Result
+import panda.std.asSuccess
 import java.time.Instant
 import java.time.LocalDate
 
@@ -42,15 +48,28 @@ data class AccessToken(
     val createdAt: LocalDate = LocalDate.now(),
     val description: String = "",
     val expiresAt: Instant? = null,
+    @get:JsonIgnore
+    val owner: UserId? = null,
 ) {
 
     init {
-        check(name.length < MAX_TOKEN_NAME) { "Access token name is too long (${name.length} > $MAX_TOKEN_NAME)" }
-        check(!name.contains(":")) { "Access token name cannot contain ':' character" }
+        validateName(name).orThrow { IllegalStateException(it.message) }
+    }
+
+    companion object {
+        internal fun validateName(name: String): Result<Unit, ErrorResponse> =
+            when {
+                name.length >= MAX_TOKEN_NAME -> badRequestError("Access token name is too long")
+                ':' in name -> badRequestError("Token name cannot contain ':' character")
+                else -> Unit.asSuccess()
+            }
     }
 
     fun isExpired(): Boolean =
-        expiresAt != null && Instant.now().isAfter(expiresAt)
+        isExpired(Instant.now())
+
+    internal fun isExpired(at: Instant): Boolean =
+        expiresAt != null && at.isAfter(expiresAt)
 
     fun toDto(): AccessTokenDto =
         AccessTokenDto(

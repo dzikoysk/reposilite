@@ -26,7 +26,7 @@ import com.reposilite.plugin.event
 import com.reposilite.plugin.facade
 import com.reposilite.web.api.RoutingSetupEvent
 
-@Plugin(name = "authentication", dependencies = ["failure", "shared-configuration", "access-token"], settings = AuthenticationSettings::class)
+@Plugin(name = "authentication", dependencies = ["failure", "shared-configuration", "access-token", "user"], settings = AuthenticationSettings::class)
 class AuthenticationPlugin : ReposilitePlugin() {
 
     override fun initialize(): Facade {
@@ -39,7 +39,7 @@ class AuthenticationPlugin : ReposilitePlugin() {
                 failureFacade = facade(),
                 authenticationSettings = sharedConfigurationFacade.getDomainSettings(),
                 disableUserPasswordAuthentication = System.getProperty("reposilite.ldap.disable-user-password-authentication", "false") == "true"
-            ).authenticationFacade()
+            ).authenticationFacade(users = facade())
 
         event { event: RoutingSetupEvent ->
             event.registerRoutes(AuthenticationEndpoint(authenticationFacade))

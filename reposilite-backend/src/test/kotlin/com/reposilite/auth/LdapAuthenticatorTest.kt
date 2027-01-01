@@ -31,7 +31,10 @@ import com.unboundid.ldap.sdk.BindResult
 import com.unboundid.ldap.sdk.Modification
 import com.unboundid.ldap.sdk.ModificationType.REPLACE
 import com.unboundid.ldap.sdk.ResultCode
+import java.time.Clock
 import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.concurrent.atomic.AtomicInteger
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
@@ -128,13 +131,13 @@ internal class LdapAuthenticatorTest : LdapSpecification() {
 
         @Test
         fun `should authenticate existing ldap user`() {
-            val createdToken = accessTokenFacade.createAccessToken(
+            val createdToken = assertOk(accessTokenFacade.saveToken(
                 CreateAccessTokenRequest(
                     type = TEMPORARY,
                     name = "Bella Swan",
                     secret = "secret"
                 )
-            )
+            ))
 
             val authenticationResult = authenticator.authenticate(
                 Credentials(
@@ -292,14 +295,14 @@ internal class LdapAuthenticatorTest : LdapSpecification() {
         @Test
         fun `should reject empty password for an existing manager token through authentication facade`() {
             // given: an existing LDAP user has a manager token
-            accessTokenFacade.createAccessToken(
+            assertOk(accessTokenFacade.saveToken(
                 CreateAccessTokenRequest(
                     type = TEMPORARY,
                     name = "Alice Cullen",
                     secret = "local-secret",
                     permissions = setOf(MANAGER)
                 )
-            )
+            ))
 
             // when: authentication is requested with an empty password
             val authenticationResult = authenticationFacade.authenticateByCredentials(
@@ -357,6 +360,31 @@ internal class LdapAuthenticatorTest : LdapSpecification() {
             assertThat(userBinds.get()).isEqualTo(1)
         }
 
+        @ParameterizedTest
+        @ValueSource(strings = ["local-secret", "user-secret"])
+        fun `should check token expiry against the authentication clock`(password: String) {
+            // given: the same token accepts local and directory credentials before expiry
+            val expiresAt = Instant.parse("2099-01-01T00:00:00Z")
+            val request = CreateAccessTokenRequest(TEMPORARY, "Alice Cullen", secret = "local-secret", expiresAt = expiresAt)
+            val token = assertOk(accessTokenFacade.saveToken(request)).accessToken
+            val credentials = Credentials("host", token.name, password)
+            assertOk(token, authenticationFacade.authenticateByCredentials(credentials))
+
+            // when: only the authentication clock has passed the expiry
+            val facade = AuthenticationComponents(
+                journalist = logger,
+                accessTokenFacade = accessTokenFacade,
+                failureFacade = failureFacade,
+                authenticationSettings = ldapConfiguration.computed { AuthenticationSettings(ldap = it) },
+                clock = Clock.fixed(expiresAt.plusSeconds(1), ZoneOffset.UTC)
+            ).authenticationFacade(userFacade)
+            val result = facade.authenticateByCredentials(credentials)
+
+            // then: both authenticators reject the token while it is still in storage
+            assertThat(assertError(result).status).isEqualTo(401)
+            assertThat(accessTokenFacade.getAccessToken(token.name)).isEqualTo(token)
+        }
+
         @Test
         fun `should recheck LDAP credentials when the authentication cache expires`() {
             // given: LDAP provisions a token without a local copy of the password
@@ -368,9 +396,12 @@ internal class LdapAuthenticatorTest : LdapSpecification() {
             // when: the directory password changes after a successful login
             var elapsed = Duration.ZERO
             val facade = AuthenticationFacade(
+                authorization = AuthorizationService(accessTokenFacade, userFacade),
                 journalist = logger,
-                authenticators = sortedSetOf(Authenticator.priorityComparator, BasicAuthenticator(accessTokenFacade), authenticator),
+                authenticators = sortedSetOf(Authenticator.priorityComparator, BasicAuthenticator(accessTokenFacade, clock), authenticator),
                 accessTokenFacade = accessTokenFacade,
+                bruteForceProtectionSettings = bruteForceProtectionSettings,
+                clock = clock,
                 ticker = { elapsed.toNanos() }
             )
             assertOk(token, facade.authenticateByCredentials(credentials))
@@ -452,7 +483,7 @@ internal class LdapAuthenticatorTest : LdapSpecification() {
                 failureFacade = failureFacade,
                 authenticationSettings = ldapConfiguration.computed { AuthenticationSettings(ldap = it) },
                 disableUserPasswordAuthentication = true
-            ).authenticationFacade()
+            ).authenticationFacade(userFacade)
 
             // when: a new user authenticates through the facade
             val facadeResult = passwordlessFacade.authenticateByCredentials(
@@ -478,6 +509,7 @@ internal class LdapAuthenticatorTest : LdapSpecification() {
                 ldapSettings = ldapConfiguration,
                 accessTokenFacade = accessTokenFacade,
                 failureFacade = failureFacade,
+                clock = clock,
                 disableUserPasswordAuthentication = true
             )
 

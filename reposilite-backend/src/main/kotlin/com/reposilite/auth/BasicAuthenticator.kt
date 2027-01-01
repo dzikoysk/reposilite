@@ -24,8 +24,12 @@ import com.reposilite.token.AccessTokenFacade
 import com.reposilite.token.api.AccessTokenDto
 import panda.std.Result
 import panda.std.asSuccess
+import java.time.Clock
 
-internal class BasicAuthenticator(private val accessTokenFacade: AccessTokenFacade) : Authenticator {
+internal class BasicAuthenticator(
+    private val accessTokenFacade: AccessTokenFacade,
+    private val clock: Clock
+) : Authenticator {
 
     override fun authenticate(credentials: Credentials): Result<AccessTokenDto, ErrorResponse> =
         Secret.create(credentials.secret)
@@ -34,7 +38,7 @@ internal class BasicAuthenticator(private val accessTokenFacade: AccessTokenFaca
 
     private fun authenticate(name: String, secret: Secret): Result<AccessTokenDto, ErrorResponse> =
         accessTokenFacade.getAccessToken(name)
-            ?.takeIf { !it.isExpired() && accessTokenFacade.secretMatches(it.identifier, secret.value) }
+            ?.takeIf { !it.isExpired(clock.instant()) && accessTokenFacade.secretMatches(it.identifier, secret.value) }
             ?.asSuccess()
             ?: unauthorizedError("Invalid authorization credentials")
 

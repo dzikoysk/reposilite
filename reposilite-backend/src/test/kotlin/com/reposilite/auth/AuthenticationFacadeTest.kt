@@ -69,14 +69,14 @@ internal class AuthenticationFacadeTest : AuthenticationSpecification() {
         // given: a token that has already expired
         val name = "expired"
         val secret = "secret"
-        accessTokenFacade.createAccessToken(
+        assertOk(accessTokenFacade.saveToken(
             CreateAccessTokenRequest(
                 type = AccessTokenType.PERSISTENT,
                 name = name,
                 secret = secret,
                 expiresAt = Instant.now().minusSeconds(60)
             )
-        )
+        ))
 
         // when: an authentication is requested with its credentials
         val response = authenticationFacade.authenticateByCredentials(Credentials("host", name, secret))
@@ -129,7 +129,7 @@ internal class AuthenticationFacadeTest : AuthenticationSpecification() {
         fun `should discard a verification that overlaps token rotation`() {
             // given: the secret changes after verification and before the result is cached
             createToken(credentials.name, credentials.secret)
-            val basic = BasicAuthenticator(accessTokenFacade)
+            val basic = BasicAuthenticator(accessTokenFacade, clock)
             authenticationFacade.registerAuthenticator(object : Authenticator by basic {
                 override fun priority(): Double =
                     basic.priority() + 1
@@ -151,8 +151,9 @@ internal class AuthenticationFacadeTest : AuthenticationSpecification() {
             // given: valid credentials are cached and the authenticator is then disconnected
             val clock = Clock.fixed(Instant.now(), ZoneOffset.UTC)
             var elapsed = Duration.ZERO
-            val authenticators = sortedSetOf<Authenticator>(Authenticator.priorityComparator, BasicAuthenticator(accessTokenFacade))
+            val authenticators = sortedSetOf<Authenticator>(Authenticator.priorityComparator, BasicAuthenticator(accessTokenFacade, clock))
             val facade = AuthenticationFacade(
+                authorization = AuthorizationService(accessTokenFacade, userFacade),
                 journalist = logger,
                 authenticators = authenticators,
                 accessTokenFacade = accessTokenFacade,
@@ -160,14 +161,14 @@ internal class AuthenticationFacadeTest : AuthenticationSpecification() {
                 clock = clock,
                 ticker = { elapsed.toNanos() }
             )
-            val token = accessTokenFacade.createAccessToken(
+            val token = assertOk(accessTokenFacade.saveToken(
                 CreateAccessTokenRequest(
                     type = AccessTokenType.TEMPORARY,
                     name = credentials.name,
                     secret = credentials.secret,
                     expiresAt = expiresInMinutes?.let { clock.instant().plus(Duration.ofMinutes(it)) }
                 )
-            ).accessToken
+            )).accessToken
             assertOk(token, facade.authenticateByCredentials(credentials))
             authenticators.clear()
 

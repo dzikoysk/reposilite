@@ -18,6 +18,10 @@ package com.reposilite.token
 
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonFormat
+import com.reposilite.shared.ErrorResponse
+import com.reposilite.shared.badRequestError
+import com.reposilite.token.api.CreateAccessTokenRequest
+import com.reposilite.token.application.AccessTokenPlugin.Companion.MAX_ROUTE_LENGTH
 import panda.std.Result
 import panda.std.asSuccess
 
@@ -26,10 +30,27 @@ data class Route(
     val permission: RoutePermission
 ) {
 
+    companion object {
+        internal fun validatePath(path: String): Result<Unit, ErrorResponse> =
+            when {
+                path.length > MAX_ROUTE_LENGTH -> badRequestError("Token route is too long")
+                else -> Unit.asSuccess()
+            }
+
+        internal fun validatePaths(paths: Sequence<String>): Result<Unit, ErrorResponse> =
+            when {
+                paths.any { it.length > MAX_ROUTE_LENGTH } -> badRequestError("Token route is too long")
+                else -> Unit.asSuccess()
+            }
+    }
+
     fun hasPermissionTo(toPath: String, requiredPermission: RoutePermission): Boolean =
         permission == requiredPermission && toPath.startsWith(path, ignoreCase = true)
 
 }
+
+internal fun Set<CreateAccessTokenRequest.Route>.toRoutes(): Set<Route> =
+    flatMapTo(HashSet()) { route -> route.permissions.map { Route(route.path, it) } }
 
 @JsonFormat(shape = JsonFormat.Shape.OBJECT)
 enum class RoutePermission(val identifier: String, val shortcut: String) {

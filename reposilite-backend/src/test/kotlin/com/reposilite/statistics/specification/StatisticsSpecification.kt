@@ -26,6 +26,7 @@ import com.reposilite.token.AccessTokenType.PERSISTENT
 import com.reposilite.token.api.CreateAccessTokenRequest
 import com.reposilite.token.application.AccessTokenComponents
 import java.time.LocalDate
+import panda.std.ResultAssertions.assertOk
 import panda.std.reactive.Reference
 import panda.std.reactive.toReference
 
@@ -59,9 +60,9 @@ internal open class StatisticsSpecification {
     }
 
     protected fun useAccessToken(name: String, routes: Set<CreateAccessTokenRequest.Route>) =
-        accessTokenFacade.createAccessToken(
+        assertOk(accessTokenFacade.saveToken(
             CreateAccessTokenRequest(type = PERSISTENT, name = name, routes = routes)
-        ).accessToken
+        )).accessToken
 
     private fun increaseAndSave(identifier: Identifier, count: Long) {
         statisticsFacade.incrementResolvedRequest(IncrementResolvedRequest(identifier, count))

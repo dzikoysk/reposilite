@@ -62,7 +62,8 @@ internal open class LdapSpecification : AuthenticationSpecification() {
             journalist = logger,
             ldapSettings = ldapConfiguration,
             accessTokenFacade = accessTokenFacade,
-            failureFacade = failureFacade
+            failureFacade = failureFacade,
+            clock = clock
         )
     }
 
