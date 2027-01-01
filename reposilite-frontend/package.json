@@ -51,7 +51,7 @@
     "eslint": "^10.16.0",
     "eslint-plugin-vue": "^10.13.0",
     "express": "^5.3.0",
-    "globals": "^17.15.0",
+    "globals": "^17.15.1",
     "jsdoc": "^4.0.5",
     "nodemon": "^3.1.14",
     "rollup-plugin-visualizer": "^7.3.0",
