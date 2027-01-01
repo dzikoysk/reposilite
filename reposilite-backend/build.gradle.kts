@@ -124,7 +124,7 @@ dependencies {
     }
     implementation("com.google.protobuf:protobuf-java:4.36.2")
 
-    val jackson = "2.23.0"
+    val jackson = "2.23.1"
     kapt(platform("com.fasterxml.jackson:jackson-bom:$jackson"))
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin:$jackson")
     implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310:$jackson")
